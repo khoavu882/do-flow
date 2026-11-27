@@ -40,7 +40,13 @@ case "${OSTYPE:-}" in msys*|cygwin*|win32*) if command -v jq >/dev/null 2>&1; th
 #                                 index row is not a detail entry and is ignored, so an unrelated
 #                                 heading cannot invent a parity finding of its own
 #
-# Usage: validate-artifacts.sh [--json] [--slug=<slug>] [<path>...]
+# Opt-in, advisory: --check=consistency also runs the feature's cross-file consistency check
+# (`decision --action consistency`): a number+unit a superseded or narrowed decision stated that
+# a design file still says, and the same plural noun counted with different numbers across the
+# design files. Its warnings carry path:line, are listed apart from the findings, and never change
+# the exit code. Without the flag the output and the exit code are exactly what they were.
+#
+# Usage: validate-artifacts.sh [--json] [--slug=<slug>] [--check=consistency] [<path>...]
 #   No <path> → resolve the active feature via do-paths.sh and check every artifact present.
 #
 # Exit: 0 = clean, 1 = violations found (ADVISORY — no hook consumes this exit code),
@@ -50,11 +56,14 @@ set -uo pipefail
 
 emit_json=false
 slug_override=""
+check_consistency=false
 targets=()
 for a in "$@"; do
   case "$a" in
     --json)   emit_json=true ;;
     --slug=*) slug_override="${a#--slug=}" ;;
+    --check=consistency) check_consistency=true ;;
+    --check=*) printf 'validate-artifacts: --check=%s is not a check; the only one is --check=consistency\n' "${a#--check=}" >&2; exit 2 ;;
     -*)       ;;                       # unknown flag: ignore rather than fail the caller
     *)        targets+=("$a") ;;
   esac
@@ -194,6 +203,24 @@ task_graph_findings() { # task_graph_findings <plan file>
     | map(gsub("[\t\r\n]"; " ")) | join("\t")' 2>/dev/null \
     | awk -F'\t' 'function finding(rule, id, msg) { print rule "\t" id "\t" msg } { finding("task-graph", $1, $2) }') || tg_out=""
 }
+
+# ── consistency check (opt-in) ────────────────────────────────────────────────────────────────
+# Leaves the decision verb's warnings in cons_json as a compact JSON array ("[]" when none or when
+# the check cannot answer, which prints one `note:` line on stderr). Never changes the exit code.
+cons_json="[]"
+consistency_warnings() {
+  local dispatcher="$script_dir/../bin/doflow-run" out args
+  args=(decision --action consistency --json)
+  [ -n "$slug_override" ] && args+=(--slug "$slug_override")
+  command -v jq >/dev/null 2>&1 || { printf 'note: jq-absent; the consistency check did not run\n' >&2; return 0; }
+  [ -f "$dispatcher" ] || { printf 'note: dispatcher-absent; the consistency check did not run\n' >&2; return 0; }
+  out=$(bash "$dispatcher" "${args[@]}" </dev/null 2>/dev/null)
+  if ! printf '%s' "$out" | jq -e '.warnings | type == "array"' >/dev/null 2>&1; then
+    printf 'note: no-json-from-decision; the consistency check did not run\n' >&2; return 0
+  fi
+  cons_json=$(printf '%s' "$out" | jq -c '.warnings')
+}
+[ "$check_consistency" = true ] && consistency_warnings
 
 # ── check each target ─────────────────────────────────────────────────────────────────────────
 # Findings accumulate as: <file>\t<rule>\t<id>\t<message>
@@ -533,11 +560,23 @@ for f in "${targets[@]}"; do
 done
 
 # ── report ────────────────────────────────────────────────────────────────────────────────────
+# The warnings of --check=consistency, apart from the findings: a JSON member (only when the check
+# was asked for) and, in text, lines that follow the report.
+cons_member=""
+[ "$check_consistency" = true ] && cons_member=",\"warnings\":$cons_json"
+print_cons_text() {
+  [ "$check_consistency" = true ] || return 0
+  printf '%s' "$cons_json" | jq -r '.[] | "warning  \(.rule) \(.message)"' 2>/dev/null
+  [ "$cons_json" = "[]" ] && printf 'consistency: no warnings\n'
+  return 0
+}
+
 if [ -z "$findings" ]; then
   if [ "$emit_json" = true ]; then
-    printf '{"ok":true,"findings":[]}\n'
+    printf '{"ok":true,"findings":[]%s}\n' "$cons_member"
   else
     printf 'validate-artifacts: %d artifact(s) checked, no violations\n' "${#targets[@]}"
+    print_cons_text
   fi
   exit 0
 fi
@@ -556,7 +595,7 @@ if [ "$emit_json" = true ]; then
       "$(json_escape "$file")" "$rule" "$(json_escape "$id")" "$(json_escape "$msg")"
     first=0
   done <<< "$findings"
-  printf ']}\n'
+  printf ']%s}\n' "$cons_member"
 else
   last=""
   while IFS=$'\t' read -r file rule id msg; do
@@ -566,5 +605,6 @@ else
   done <<< "$findings"
   printf '\n%d finding(s) — advisory; the chain continues regardless.\n' \
     "$(printf '%s' "$findings" | grep -c .)"
+  print_cons_text
 fi
 exit 1

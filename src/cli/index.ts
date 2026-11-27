@@ -639,7 +639,7 @@ Commands:
                        config set <key> <json-value> --layer user|project|local [--json]   validate, then write that layer's file; refuses security-relevant and invariant.* keys
                        config unset <key> --layer user|project|local [--json]   remove the key from that layer's file
   scaffold             Emit the reviewable code scaffold the active feature's artifacts imply
-  decision             Register, list, link, retire or compact the active feature's decisions (--action init|add|list|compact|link|retire)
+  decision             Register, list, link, retire or compact the active feature's decisions (--action init|add|list|compact|link|retire|consistency)
   review-pack          Write the feature's review pack from its records: review-pack --task-id <slug> [--json]
   intake               Sort, preview, undo, list or file prompt text for the active feature's additional-context folder (--action sort|preview|undo|list|file-prompt)
   followup             Record, list, take, settle, promote or report what a feature left unfinished, or propose a check for a repeat (--action add|list|take|settle|promote|report|propose|decide; list: [--view brief|full] [--cursor <c>] [--limit <n>] [--ids <FU-id,...>])
