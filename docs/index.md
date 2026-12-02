@@ -46,4 +46,5 @@ the tool supports them, hooks and MCP registrations.
 - [Setup](setup.md): install, verify, and run your first workflow.
 - [Guide](guide.md): do a job, such as a feature, a bug fix, research or documentation.
 - [How DoFlow works](how-doflow-work.md): task classes, gates, readiness, evidence and verification.
+- [Reach the Console away from home](reach-the-console-off-lan.md): use the Console from outside your LAN over a private overlay network.
 - [Reference](reference.md): skills, commands, settings, storage and hooks.
