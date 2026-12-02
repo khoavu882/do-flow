@@ -124,6 +124,11 @@ function validateRulesRegistry(ledger: any, repoRoot: string = REPO): Validation
       }
     }
 
+    // A check row's `reason` is null, so what the check detects and what it does not goes in the optional `description`.
+    if (rule.description !== undefined && (rule.enforcement !== 'check' || typeof rule.description !== 'string' || !rule.description.trim() || /[\r\n]/.test(rule.description))) {
+      at(`${loc}.description`, `rule '${rule.id}': description is only for a check row and must be a one-line string`);
+    }
+
     // Boolean invariant flags
     if (typeof rule.neverAblate !== 'boolean') {
       at(`${loc}.neverAblate`, 'must be a boolean');
@@ -309,6 +314,18 @@ describe('Guard G71 Negative Controls (Planted Invariant Failures)', () => {
     assert.equal(res.ok, false);
     assert.match(res.errors.join('\n'), new RegExp(`rule '${judgement.id}': a judgement-only row needs a one-line reason`));
     assert.match(res.errors.join('\n'), new RegExp(`rule '${check.id}': referenced enforcement file does not exist`));
+  });
+
+  test('rejects a description on a judgement-only row and a multi-line description on a check row', () => {
+    const ledger = validLedger();
+    const judgement = ledger.rules.find((r: any) => r.enforcement === 'judgement-only');
+    const check = ledger.rules.find((r: any) => r.enforcement === 'check');
+    judgement.description = 'Detects nothing.';
+    check.description = 'two\nlines';
+    const res = validateRulesRegistry(ledger);
+    assert.equal(res.ok, false);
+    assert.match(res.errors.join('\n'), new RegExp(`rule '${judgement.id}': description is only for a check row`));
+    assert.match(res.errors.join('\n'), new RegExp(`rule '${check.id}': description is only for a check row`));
   });
 
   test('rejects a check row whose enforcement file exists but is not under a package.json files entry', () => {

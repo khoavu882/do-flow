@@ -188,9 +188,9 @@
       "statement": "Start it = Finish it. No partial features, TODO stubs, mocks, or \"not implemented\" throws.",
       "sourceFile": "core/shared/guidance/rules/RULES.md",
       "category": "workflow",
-      "enforcement": "check",
-      "enforcementRef": "core/harnesses/shared/hooks/policies/stop-check.sh",
-      "reason": null,
+      "enforcement": "judgement-only",
+      "enforcementRef": null,
+      "reason": "stop-check.sh matches stub markers only in the reply text, so a stub written to a file by an edit tool is never seen",
       "neverAblate": false,
       "ablationCandidate": true
     },
@@ -431,6 +431,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/mcp-consultations.ts",
       "reason": null,
+      "description": "Warns when a run records no context7 outcome and prints a notice when one is recorded unavailable; it does not detect an agent that halts on the missing tool.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -443,6 +444,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/mcp-consultations.ts",
       "reason": null,
+      "description": "Warns when a run records no sequential-thinking outcome and prints a notice when one is recorded unavailable; it does not detect an agent that halts on the missing tool.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -1007,6 +1009,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/prompt/frame.ts",
       "reason": null,
+      "description": "The prompt-frame builder omits a section whose body is empty or a placeholder (none, N/A, TBD) and names it as omitted; it does not detect a placeholder written into a prompt outside that builder.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -1031,6 +1034,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/readiness.ts",
       "reason": null,
+      "description": "The readiness verb refuses the research class because it has no template (exit 2); it detects only that no template exists, not a report that lists a readiness check as skipped.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -1211,6 +1215,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/mcp-consultations.ts",
       "reason": null,
+      "description": "Warns only when the run records no context7 outcome; it does not detect a requirement that states library behaviour as fact without a consultation.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -1415,6 +1420,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/candidate.ts",
       "reason": null,
+      "description": "Evidence recording refuses an extracted item with no locator, an inferred or asserted item with no content, and any score field; it does not detect a judgement filed as extracted with a locator attached.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -1475,6 +1481,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/workflow-orchestrator.ts",
       "reason": null,
+      "description": "The orchestrator refuses decide-gate on a run that is not awaiting a gate (not-awaiting-gate); it does not detect a fabricated prompt or a review that is never reported as recorded.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -1487,6 +1494,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/review/findings.ts",
       "reason": null,
+      "description": "The review record check refuses a seat whose agent is the author’s or whose session equals the author’s, and only when the record declares an author; it does not check read-only access, the frontier tier, a different model (same family is only advised) or the similar-findings step.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -2194,7 +2202,7 @@
       "category": "skill",
       "enforcement": "judgement-only",
       "enforcementRef": null,
-      "reason": "Instruction on the agent’s conduct in this skill; no verb, guard or hook detects a breach in a run",
+      "reason": "The readiness verb exits 2 (unknown task class) for a class with no template, not exit 1 as the row says, and nothing detects an edit made after that refusal",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -2277,8 +2285,9 @@
       "sourceFile": "core/shared/skills/do-document/SKILL.md",
       "category": "skill",
       "enforcement": "check",
-      "enforcementRef": "src/runtime/evidence-fields.ts",
+      "enforcementRef": "src/runtime/candidate.ts",
       "reason": null,
+      "description": "Evidence recording refuses an item with no provenance or no source, an extracted item with no resolving locator and any score field; a claim that is never recorded trips nothing, and the check does not test that the located text supports the claim.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -2339,6 +2348,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/workflow-orchestrator.ts",
       "reason": null,
+      "description": "The orchestrator refuses a handoff as do-document in a feature run because that class has no do-document stage; it does not detect research recorded under a taskId other than the parent slug.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -3452,9 +3462,10 @@
       "statement": "`claimed` returns the `token`; whoever runs the task finishes with it. A refusal means do not start: `active-attempt`, `already-done`, `unmet-phase`, `unmet-dependency`, `dependency-held` (`unmet`, `held` list them), `unknown-task`, `resume-required` (resume first), `run-paused`, `run-cancelled`, `owner-mismatch` (`declared` names the role; `--owner-override \"<reason>\"` only when deliberate), `worker-session`, `budget-exhausted`, `cancelled` (resume clears it), `reservation-required`, `aggregate-unaccounted` (on each ended attempt left unreported, `--action report-usage --task <id> --token <n> --tokens <n> --tokens-basis …`) or `aggregate-exhausted`.",
       "sourceFile": "core/shared/skills/do-execute-plan/references/task_attempts.md",
       "category": "skill",
-      "enforcement": "judgement-only",
-      "enforcementRef": null,
-      "reason": "Instruction on the agent’s conduct in this skill; no verb, guard or hook detects a breach in a run",
+      "enforcement": "check",
+      "enforcementRef": "src/runtime/workflow-orchestrator.ts",
+      "reason": null,
+      "description": "Completing the implementation stage is refused while a task-attempt ledger exists and a task has no COMPLETED attempt; a run that never claims a task has no ledger and completes as unverified, and starting a task after a refusal is not detected.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -3512,9 +3523,10 @@
       "statement": "- `readinessTemplate` is non-null — consult readiness before entering the stage: `\"$DOFLOW\" readiness --task-class \"<taskClass>\" --task-id \"<task id>\" --mode workflow --json`. Both `--task-class` and `--task-id` are required; omitting either exits 2 and names the valid set. Act on the returned `stageEntry.decision` — the entry policy is the runtime's, not this page's: `ENTER` → enter the stage; `GATHER_FIRST` → report the missing items and gather them first, do not enter; `ASK_USER` → ask the owed decision and wait; `STOP` → stop and surface the conflicted claim.",
       "sourceFile": "core/shared/skills/do-flow/SKILL.md",
       "category": "skill",
-      "enforcement": "judgement-only",
-      "enforcementRef": null,
-      "reason": "Instruction on the agent’s conduct in this skill; no verb, guard or hook detects a breach in a run",
+      "enforcement": "check",
+      "enforcementRef": "src/runtime/workflow-orchestrator.ts",
+      "reason": null,
+      "description": "Completing or handing off a gated stage is refused when no readiness record exists or the last verdict is not READY, so it detects a skipped or ignored consultation at completion, not at entry, and a READY record written by anyone passes.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -3611,6 +3623,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/readiness.ts",
       "reason": null,
+      "description": "The readiness verb refuses the review class because it has no template (exit 2); it detects only that no template exists, not a review run that edits source.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -3623,6 +3636,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/readiness.ts",
       "reason": null,
+      "description": "The readiness verb refuses the research class because it has no template (exit 2); it detects only that no template exists, not a readiness check reported as skipped or evidence requested for one.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -3659,6 +3673,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/readiness.ts",
       "reason": null,
+      "description": "The readiness verb refuses the operations class because it has no template (exit 2); it detects only that no template exists, not a template invented elsewhere.",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -3932,9 +3947,9 @@
       "statement": "- Make the complete change end-to-end. Never leave placeholder stubs (e.g. `// TODO: implement`), unimplemented mock functions, or `throw new Error('Not implemented')` placeholders in the produced change. Every changed component must be fully wired and functional.",
       "sourceFile": "core/shared/skills/do-implement/SKILL.md",
       "category": "skill",
-      "enforcement": "check",
-      "enforcementRef": "core/harnesses/shared/hooks/policies/stop-check.sh",
-      "reason": null,
+      "enforcement": "judgement-only",
+      "enforcementRef": null,
+      "reason": "Instruction on the agent’s conduct in this skill; no verb, guard or hook detects a breach in a run",
       "neverAblate": false,
       "ablationCandidate": false
     },
@@ -4235,6 +4250,7 @@
       "enforcement": "check",
       "enforcementRef": "src/runtime/verification/feature-map.ts",
       "reason": null,
+      "description": "Reports a flow id present in both feature maps as a finding and uses neither copy; it does not detect a write to .doflow/feature-map.json.",
       "neverAblate": false,
       "ablationCandidate": false
     },
