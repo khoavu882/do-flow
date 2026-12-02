@@ -213,7 +213,10 @@ function projectBench(f: any, kind: any) {
 }
 function pickRecords(f: any) {
   const file = path.join(f.project, '.doflow', 'state', 'advice', 'picks', `${new Date().toISOString().slice(0, 10)}.jsonl`);
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((line: any) => JSON.parse(line)) : [];
+  if (!fs.existsSync(file)) return [];
+  // The writer appends one whole line per call (record.ts appendLine) and creates the file in the same call, so a
+  // reader can see the file empty or a line without its newline yet: only newline-terminated lines are records.
+  return fs.readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line: any) => JSON.parse(line));
 }
 /** The pick records once the detached shadow call (row 174 O-2) has written one, or after 5 s. */
 async function settledPickRecords(f: any) {

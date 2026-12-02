@@ -44,7 +44,8 @@ async function fixture(t: any) {
     async quiet() { await new Promise((resolve) => setTimeout(resolve, 300)); },
     records(): any[] {
       const file = path.join(project, '.doflow', 'state', 'advice', 'picks', `${new Date().toISOString().slice(0, 10)}.jsonl`);
-      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((line: string) => JSON.parse(line)) : [];
+      // Only newline-terminated lines are records: the writer appends one whole line per call and creates the file in it.
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line: string) => JSON.parse(line)) : [];
     },
     ask(args: string[], { env }: any = {}): Promise<{ status: number | null; stdout: string; stderr: string }> {
       const child = spawn(bashPath(), [RUN, 'advise', '--action', 'ask', ...args], { cwd: project, env: scratch.env({ DOFLOW_CLI: BIN, ...(env || {}) }) });
