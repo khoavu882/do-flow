@@ -44,7 +44,9 @@ case "${OSTYPE:-}" in msys*|cygwin*|win32*) if command -v jq >/dev/null 2>&1; th
 # (`decision --action consistency`): a number+unit a superseded or narrowed decision stated that
 # a design file still says, and the same plural noun counted with different numbers across the
 # design files. Its warnings carry path:line, are listed apart from the findings, and never change
-# the exit code. Without the flag the output and the exit code are exactly what they were.
+# the exit code. A check that could not run (jq, the dispatcher or the verb's JSON missing) says so:
+# text prints `consistency: not run (<reason>)` and JSON carries `consistencySkipped` in place of
+# `warnings`. Without the flag the output and the exit code are exactly what they were.
 #
 # Usage: validate-artifacts.sh [--json] [--slug=<slug>] [--check=consistency] [<path>...]
 #   No <path> → resolve the active feature via do-paths.sh and check every artifact present.
@@ -205,18 +207,20 @@ task_graph_findings() { # task_graph_findings <plan file>
 }
 
 # ── consistency check (opt-in) ────────────────────────────────────────────────────────────────
-# Leaves the decision verb's warnings in cons_json as a compact JSON array ("[]" when none or when
-# the check cannot answer, which prints one `note:` line on stderr). Never changes the exit code.
+# Leaves the decision verb's warnings in cons_json as a compact JSON array ("[]" when there are none).
+# When the check cannot answer it prints one `note:` line on stderr and records the reason in
+# cons_skipped, so the report says "not run" rather than "no warnings". Never changes the exit code.
 cons_json="[]"
+cons_skipped=""
 consistency_warnings() {
   local dispatcher="$script_dir/../bin/doflow-run" out args
   args=(decision --action consistency --json)
   [ -n "$slug_override" ] && args+=(--slug "$slug_override")
-  command -v jq >/dev/null 2>&1 || { printf 'note: jq-absent; the consistency check did not run\n' >&2; return 0; }
-  [ -f "$dispatcher" ] || { printf 'note: dispatcher-absent; the consistency check did not run\n' >&2; return 0; }
+  command -v jq >/dev/null 2>&1 || { cons_skipped="jq-absent"; printf 'note: jq-absent; the consistency check did not run\n' >&2; return 0; }
+  [ -f "$dispatcher" ] || { cons_skipped="dispatcher-absent"; printf 'note: dispatcher-absent; the consistency check did not run\n' >&2; return 0; }
   out=$(bash "$dispatcher" "${args[@]}" </dev/null 2>/dev/null)
   if ! printf '%s' "$out" | jq -e '.warnings | type == "array"' >/dev/null 2>&1; then
-    printf 'note: no-json-from-decision; the consistency check did not run\n' >&2; return 0
+    cons_skipped="no-json-from-decision"; printf 'note: no-json-from-decision; the consistency check did not run\n' >&2; return 0
   fi
   cons_json=$(printf '%s' "$out" | jq -c '.warnings')
 }
@@ -561,11 +565,16 @@ done
 
 # ── report ────────────────────────────────────────────────────────────────────────────────────
 # The warnings of --check=consistency, apart from the findings: a JSON member (only when the check
-# was asked for) and, in text, lines that follow the report.
+# was asked for; `consistencySkipped` with the reason instead of `warnings` when it could not run)
+# and, in text, lines that follow the report.
 cons_member=""
-[ "$check_consistency" = true ] && cons_member=",\"warnings\":$cons_json"
+if [ "$check_consistency" = true ]; then
+  if [ -n "$cons_skipped" ]; then cons_member=",\"consistencySkipped\":\"$cons_skipped\""
+  else cons_member=",\"warnings\":$cons_json"; fi
+fi
 print_cons_text() {
   [ "$check_consistency" = true ] || return 0
+  [ -z "$cons_skipped" ] || { printf 'consistency: not run (%s)\n' "$cons_skipped"; return 0; }
   printf '%s' "$cons_json" | jq -r '.[] | "warning  \(.rule) \(.message)"' 2>/dev/null
   [ "$cons_json" = "[]" ] && printf 'consistency: no warnings\n'
   return 0

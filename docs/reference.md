@@ -563,7 +563,7 @@ folder is only there, else the current checkout (a new feature, or a slug that n
 feature folder under `feature_root`. `validate` also checks each `plan.md` with the `task-graph` rule:
 one finding per problem `plan-check` reports (for example a duplicate task id, an unknown dependency or a
 cycle). It prints one `note:` line on stderr and adds no finding when the dispatcher, Node or `jq` is
-unavailable. `validate --check=consistency` also lists advisory warnings, apart from the findings and never changing the exit code, for a number and unit a superseded or narrowed decision stated that a design file still says, and for one plural noun counted with different numbers across the design files, each with `path:line` (a JSON `warnings` array); an unknown `--check` value exits 2.
+unavailable. `validate --check=consistency` also lists advisory warnings, apart from the findings and never changing the exit code, for a number and unit a superseded or narrowed decision stated that a design file still says, and for one plural noun counted with different numbers across the design files, each with `path:line` (a JSON `warnings` array). A `narrows` link still reports a stale number, since the narrowing decision restates the value for its own case. A check that could not run (`jq`, the dispatcher or the verb's JSON missing) prints `consistency: not run (<reason>)` in text and, in JSON, `consistencySkipped` in place of `warnings`, with the exit code unchanged. An unknown `--check` value exits 2.
 
 `--task-id` and `--task-class` are **required**, not defaulted. Readiness, evidence, claims and a
 context pack all belong to one named task under one named contract; substituting `default` or

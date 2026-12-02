@@ -55,7 +55,7 @@ test('a design file still saying a superseded 5 minutes is a warning at path:lin
   const run = check(r);
   assert.equal(run.exitCode, 0);
   assert.deepEqual(where(run), ['stale-value design/design.md:4 5 minutes']);
-  assert.match(run.result.warnings[0].message, /design\/design\.md:4 says 5 minutes, which DEC-001 \(superseded by DEC-002\) states as 10 minutes/);
+  assert.match(run.result.warnings[0].message, /^design\/design\.md:4 says 5 minutes, which DEC-001 stated; DEC-002, which replaces it, states 10 minutes$/);
 });
 
 test('the same file with no link between the decisions gives no warning', () => {
@@ -71,9 +71,11 @@ test('a narrows link counts for numbers; a literal counts only when the decision
   ];
   const r = feature({ 'design/design.md': '# D\n\nRetry 3 times with `fast` mode.\n' }, narrowed);
   assert.deepEqual(where(check(r)), ['stale-value design/design.md:3 3 times']);
+  assert.equal(check(r).result.warnings[0].message, 'design/design.md:3 says 3 times, which DEC-001 stated; DEC-002, which narrows it, states 7 times');
   const superseded = [{ ...narrowed[0], status: 'superseded', supersededBy: 'DEC-002' }, { ...narrowed[1], narrows: undefined, supersedes: ['DEC-001'] }];
   const r2 = feature({ 'design/design.md': '# D\n\nRetry 3 times with `fast` mode.\n' }, superseded);
   assert.deepEqual(where(check(r2)), ['stale-value design/design.md:3 3 times', 'stale-value design/design.md:3 `fast`']);
+  assert.equal(check(r2).result.warnings[1].message, 'design/design.md:3 says `fast`, which DEC-001 stated; DEC-002, which replaces it, no longer states it');
 });
 
 test('fences, comments, History and a line naming the replacing decision are not read', () => {
@@ -114,3 +116,36 @@ test('validate: --check=consistency lists warnings apart from findings and keeps
   assert.match(run('--check=consistency').stdout, /warning\s+stale-value design\/design\.md:3 says 5 minutes/);
   assert.equal(run('--check=nope').status, 2);
 });
+
+// A check that could not run is reported as not run, never as "no warnings" (exit code unchanged).
+function validatorCopy(dispatcher: string | null) {
+  const lib = suiteTempDir('doflow-consistency-skip-');
+  fs.mkdirSync(path.join(lib, 'bash'), { recursive: true });
+  const copy = path.join(lib, 'bash', 'validate-artifacts.sh');
+  fs.copyFileSync(VALIDATOR, copy);
+  if (dispatcher !== null) {
+    fs.mkdirSync(path.join(lib, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(lib, 'bin', 'doflow-run'), dispatcher);
+  }
+  return copy;
+}
+
+for (const [name, dispatcher, reason] of [
+  ['the dispatcher is absent', null, 'dispatcher-absent'],
+  ['the decision verb prints no JSON', '#!/usr/bin/env bash\necho "not json"\n', 'no-json-from-decision'],
+] as Array<[string, string | null, string]>) {
+  test(`validate: --check=consistency says not run when ${name}; text and JSON, exit code kept`, () => {
+    const r = feature({ 'design/design.md': '# D\n\nA lease expires after 5 minutes.\n' }, PEER);
+    const design = path.join(r.featureDir, 'design', 'design.md');
+    const copy = validatorCopy(dispatcher);
+    const run = (...args: string[]) => spawnSync(bashPath(), [copy, ...args, design], { cwd: r.root, encoding: 'utf8' });
+    const text = run('--check=consistency');
+    assert.equal(text.status, 0, text.stderr);
+    assert.match(text.stdout, new RegExp(`^consistency: not run \\(${reason}\\)$`, 'm'));
+    assert.doesNotMatch(text.stdout, /no warnings/);
+    assert.match(text.stderr, new RegExp(`^note: ${reason};`, 'm'));
+    const json = run('--json', '--check=consistency');
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout), { ok: true, findings: [], consistencySkipped: reason });
+  });
+}

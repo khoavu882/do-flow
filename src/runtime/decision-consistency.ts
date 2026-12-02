@@ -105,7 +105,7 @@ function checkConsistency({ featureDir, repoRoot, paths, decisions = [], fsImpl 
               if (!s.re.test(text)) continue;
               warnings.push({
                 rule: 'stale-value', file: f.rel, line, value: s.value, current: s.current, decision: xId, by: y.id, kind,
-                message: `${f.rel}:${line} says ${s.value}, which ${xId}${kind === 'supersedes' ? ' (superseded by ' : ' (narrowed by '}${y.id})${s.current ? ` states as ${s.current}` : ' no longer states'}`,
+                message: `${f.rel}:${line} says ${s.value}, which ${xId} stated; ${y.id}, which ${kind === 'supersedes' ? 'replaces' : 'narrows'} it, ${s.current ? `states ${s.current}` : 'no longer states it'}`,
               });
             }
           }
