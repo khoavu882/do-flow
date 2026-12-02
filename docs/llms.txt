@@ -11,6 +11,7 @@
 - [Setup](https://khoavu882.github.io/do-flow/setup/): Quick start, prerequisites, install scopes, updates, backup, rollback, MCP servers, and per-tool mapping.
 - [Guide](https://khoavu882.github.io/do-flow/guide/): Task recipes for features, bugs, code quality, research, docs, follow-ups, the roadmap and other tools.
 - [How DoFlow works](https://khoavu882.github.io/do-flow/how-doflow-work/): How DoFlow declares a run, from task classes and gates to readiness, evidence, verification and lifecycle.
+- [Reach the Console away from home](https://khoavu882.github.io/do-flow/reach-the-console-off-lan/): Reach the DoFlow Console from outside your LAN over a private mesh overlay, bound to the overlay IP, with ACL, node-signing and key-expiry guidance.
 
 ## Reference
 

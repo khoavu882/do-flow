@@ -34,6 +34,7 @@ nav:
       - Setup: setup.md
       - Guide: guide.md
       - How DoFlow works: how-doflow-work.md
+      - Reach the Console away from home: reach-the-console-off-lan.md
   - Reference: reference.md
   - Adding a harness: adding-a-harness.md
 

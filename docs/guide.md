@@ -493,7 +493,7 @@ doflow config validate workers.enabled '["worker-a","worker-b","primary"]' --lay
 
 ## Start a session from the Console or the app
 
-You can start a coding session in a checkout of one of your projects from the DoFlow Console (`doflow ui`, see [`console/README.md`](https://github.com/khoavu882/do-flow/blob/develop/console/README.md)) instead of opening a terminal. DoFlow runs the harness's command line headless in that checkout with the text you give it, and shows its output and its state while it runs. The same start is one command, `doflow worker --action start-session` (flags and refusals in [Reference](reference.md#started-sessions)).
+You can start a coding session in a checkout of one of your projects from the DoFlow Console (`doflow ui`, see [`console/README.md`](https://github.com/khoavu882/do-flow/blob/develop/console/README.md)) instead of opening a terminal. DoFlow runs the harness's command line headless in that checkout with the text you give it, and shows its output and its state while it runs. The same start is one command, `doflow worker --action start-session` (flags and refusals in [Reference](reference.md#started-sessions)). To reach the Console from outside your LAN, see [Reach the Console away from home](reach-the-console-off-lan.md).
 
 **Who may start one.** The Console on the machine that runs it (the page you opened from the link `doflow ui` printed), or a phone paired over the app with the `control` scope. A phone that paired through its browser can only view, and a `view` device does not see the form: it sees why, and the command to run in a terminal.
 
