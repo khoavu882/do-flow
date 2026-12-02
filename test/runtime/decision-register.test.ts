@@ -1024,7 +1024,7 @@ test('IC-001 row 12: narrows needs a retired-free target; a retired source is re
   const r = seeded();
   assert.equal(retire(r, 'DEC-001').exitCode, 0);
   assertUsage(r, link(r, 'DEC-002', 'DEC-001', 'narrows'), '--kind narrows needs both decisions in the live view; DEC-001 is retired');
-  assertUsage(r, link(r, 'DEC-001', 'DEC-002', 'narrows'), '--from DEC-001 is retired (in force, out of the live view)');
+  assertUsage(r, link(r, 'DEC-001', 'DEC-002', 'narrows'), '--from DEC-001 is retired (in force, out of the live view); only a live decision can supersede, narrow or reopen another');
   assert.equal(retire(r, 'DEC-002').exitCode, 0);
   assertUsage(r, link(r, 'DEC-002', 'DEC-001', 'narrows'), '--from DEC-002 is retired (in force, out of the live view)');
 });

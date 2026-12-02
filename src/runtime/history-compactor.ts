@@ -97,7 +97,7 @@ function classify(bodyLines: string[], kinds: string[], canonicalPointer: string
     if (kind === 'fence') { moved.push(line); return; }
     const trimmed = line.trim();
     if (trimmed === '') return;
-    if (trimmed === canonicalPointer) { if (pointer === null) pointer = line; return; }
+    if (line.replace(/\r$/, '') === canonicalPointer) { if (pointer === null) pointer = line; return; }
     if (trimmed === INITIAL_VERSION) return;
     moved.push(line);
   });

@@ -352,6 +352,18 @@ test('a second pointer-shaped line is content and moves, only the canonical poin
   assert.equal(compactHistory({ ...f, date: DATE }).status, 'unchanged');
 });
 
+test('a History pointer line with leading or trailing spaces is content, not the pointer (FU-tfkr0d)', () => {
+  const canonical = 'Earlier entries: [decisions/history/plan.md](decisions/history/plan.md).';
+  for (const variant of [`${canonical} `, ` ${canonical}`, `\t${canonical}`]) {
+    const f = feature({ plan: ['plan.md', 'history-9-plan.md'] });
+    const file = path.join(f.featureDir, 'plan.md');
+    fs.writeFileSync(file, `# Plan\n\n## 9. History\n\n${variant}\n`);
+    assert.equal(compactHistory({ ...f, date: DATE }).status, 'compacted', JSON.stringify(variant));
+    assert.equal(read(file), `# Plan\n\n## 9. History\n\n${canonical}\n`, JSON.stringify(variant));
+    assert.ok(read(path.join(f.featureDir, 'decisions', 'history', 'plan.md')).includes(`${variant}\n`), JSON.stringify(variant));
+  }
+});
+
 test('a History holding only a non-canonical pointer line moves it and gets the canonical one', () => {
   const f = feature({ plan: ['plan.md', 'history-9-plan.md'] });
   const file = path.join(f.featureDir, 'plan.md');

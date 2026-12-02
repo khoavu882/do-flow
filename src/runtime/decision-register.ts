@@ -18,6 +18,7 @@ const path = require('node:path');
 const { writeFileAtomic } = require('./write-file-atomic.ts');
 const { acquireLock } = require('./task-state.ts');
 const { resolveActiveFeature } = require('./feature-resolve.ts');
+const { checkConsistency } = require('./decision-consistency.ts');
 const { compactHistory } = require('./history-compactor.ts');
 const { finishRuntime, usageError } = require('./cli-result.ts');
 
@@ -491,7 +492,7 @@ function linkDecisions({ featureDir, slug, from, to, kind, fsImpl = nodeFs }: an
     if ((source[linkKind] || []).includes(toId)) return { ...base, changed: false, superseded: [], replaced: null };
     if (target.status === 'superseded') throw new DecisionUsageError(`${toId} is not live (it was superseded by ${target.supersededBy})`);
     if (source.status === 'superseded') throw new DecisionUsageError(`--from ${fromId} is not live (it was superseded by ${source.supersededBy})`);
-    if (source.retired) throw new DecisionUsageError(`--from ${fromId} is retired (in force, out of the live view); only a live decision can supersede or reopen another`);
+    if (source.retired) throw new DecisionUsageError(`--from ${fromId} is retired (in force, out of the live view); only a live decision can supersede, narrow or reopen another`);
     if (linkKind === 'narrows' && target.retired) throw new DecisionUsageError(`--kind narrows needs both decisions in the live view; ${toId} is retired`);
     const cycle = linkPath(register, toId, fromId);
     if (cycle) {
@@ -595,7 +596,7 @@ function retireDecisions({ featureDir, slug, ids, reason, now = new Date(), fsIm
 
 // ── verb handler ───────────────────────────────────────────────────────────────────────────────
 
-const VALID_ACTIONS = ['init', 'add', 'list', 'compact', 'link', 'retire'];
+const VALID_ACTIONS = ['init', 'add', 'list', 'compact', 'link', 'retire', 'consistency'];
 
 /** `--by user,agent` → ['user', 'agent']; undefined → no filter. */
 function parseBy(value: any): string[] | null {
@@ -641,7 +642,7 @@ function readBatchFile(batchPath: string, fsImpl: any): any {
  * compaction) can call it directly.
  *
  * @param {Object} options
- * @param {string} options.action init | add | list | status | compact | link | retire
+ * @param {string} options.action init | add | list | status | compact | link | retire | consistency
  * @param {string} options.projectRoot directory the feature is resolved from
  * @param {string|null} [options.slug] explicit feature override
  * @param {Object} [options.flags] add: topic, statement, channel, stage, rationale, supersedes,
@@ -666,6 +667,10 @@ function runDecision({ action = 'list', projectRoot, slug = null, flags = {}, no
       result = listDecisions({ ...resolved, all: Boolean(flags.all), by: parseBy(flags.by), status: parseStatus(flags.status), fsImpl });
     } else if (act === 'compact') {
       result = compactDecisions({ ...resolved, repoRoot: feature.featureRoot, paths: feature.paths, now, mode: parseMode(flags.mode), fsImpl });
+    } else if (act === 'consistency') {
+      const register = readRegister(resolved.featureDir, fsImpl);
+      const checked = checkConsistency({ featureDir: resolved.featureDir, repoRoot: feature.featureRoot, paths: feature.paths, decisions: register ? register.decisions : [], fsImpl });
+      result = { ...summary({ action: 'consistency', slug: resolved.slug, featureDir: resolved.featureDir }), ...checked };
     } else if (act === 'link') {
       result = linkDecisions({ ...resolved, from: flags.from, to: flags.to, kind: flags.kind, fsImpl });
     } else if (act === 'retire') {
@@ -721,6 +726,10 @@ function humanLines(result: any): string[] {
       lines.push(`${d.id}  ${d.topic}  ${d.statement}  [${d.decidedBy}, ${d.stage}${suffix}]`);
       if (d.undo) lines.push(`    undo: ${d.undo}`);
     }
+  }
+  if (result.action === 'consistency') {
+    for (const w of result.warnings as any[]) lines.push(`warning ${w.rule}: ${w.message}`);
+    if (result.warnings.length === 0) lines.push(`consistency: ${result.files.length} design file(s) checked, no warnings`);
   }
   if (result.action === 'compact') {
     if (result.status === 'unchanged') lines.push('nothing to compact');
