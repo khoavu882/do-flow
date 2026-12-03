@@ -280,3 +280,18 @@ test('an id two harnesses share is added once and is not also reported as presen
   const again = enableNewModels({ models: [{ id: 'shared-id', worker: bare }, { id: 'shared-id', worker: bare }], env: s.env, projectRoot: s.project });
   assert.deepEqual([again.added, again.present], [[], ['shared-id']], 'a second run finds it present, once');
 });
+
+test('--enable-new on one harness leaves the other harness pending models pending, and list still suggests them', SKIP, async () => {
+  const s = setup('doflow-enable-new-other-pending-');
+  await s.sync({}, { opencode: 'p/old\n', agy: 'agy-old\tOld\n' });
+  await s.sync({}, { opencode: 'p/old\np/fresh\n', agy: 'agy-old\tOld\nagy-new\tNew\n' });
+  const out = await s.sync({ enableNew: true, harness: 'antigravity' });
+  assert.equal(out.code, 0);
+  assert.deepEqual(enabledOf(s), ['agy-new']);
+  const catalogue = readCatalogue(s.project);
+  assert.deepEqual(catalogue.harnesses.antigravity.changes.pending, [], 'the synced harness is cleared');
+  assert.deepEqual(catalogue.harnesses.opencode.changes.pending, ['p/fresh'], 'the other harness keeps its pending model');
+  const listed = await s.sync({ action: 'list' });
+  assert.match(listed.out, /opencode: 1 model not yet enabled \(p\/fresh\)\. Run: doflow models --action sync --harness opencode --enable-new/);
+  assert.doesNotMatch(listed.out, /agy-new.*Run: doflow/);
+});
