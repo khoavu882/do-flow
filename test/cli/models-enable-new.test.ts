@@ -57,6 +57,21 @@ test('without --enable-new a sync that finds new models leaves the settings byte
   assert.deepEqual(fs.readdirSync(path.dirname(s.settingsFile)).filter((name: string) => name.startsWith('settings')), ['settings.json'], 'no backup or lock file either');
 });
 
+test('a sync of one harness without --enable-new leaves the settings byte for byte as they were and writes no backup', SKIP, async () => {
+  const s = setup('doflow-enable-new-off-one-');
+  await s.sync({ harness: 'opencode' }, { opencode: 'p/old\n', agy: 'agy-old\tOld\n' });
+  const before = s.settings();
+  const second = await s.sync({ harness: 'opencode' }, { opencode: 'p/old\np/fresh\n' });
+  assert.equal(second.code, 0);
+  assert.match(second.out, /new since the last sync: p\/fresh/);
+  assert.doesNotMatch(second.out, /--enable-new/);
+  assert.equal(s.settings(), before);
+  assert.deepEqual(fs.readdirSync(path.dirname(s.settingsFile)).filter((name: string) => name.startsWith('settings')), ['settings.json'], 'no backup or lock file either');
+  const json = JSON.parse((await s.sync({ harness: 'opencode', json: true })).out);
+  assert.equal(json.enableNew, undefined);
+  assert.equal(s.settings(), before);
+});
+
 test('--enable-new appends the new ids once to the user layer, keeps what was there, and a second run adds nothing', SKIP, async () => {
   const s = setup('doflow-enable-new-on-', { 'storage.prune': 'off', 'models.enabled': ['kept-one', 'p/fresh'] });
   assert.equal((await s.sync({ enableNew: true }, { opencode: 'p/old\n', agy: 'agy-old\tOld\n' })).code, 0, 'a first sync has nothing to compare with');
