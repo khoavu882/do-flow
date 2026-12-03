@@ -149,6 +149,8 @@ function parseArgs(argv: string[]): any {
       case '--write': o.write = true; break;
       // models --action bind: bind a model the harness's own list does not show.
       case '--allow-unlisted': o.allowUnlisted = true; break;
+      // models --action sync: add the models the sync found new to the user-layer models.enabled (without it no setting is written).
+      case '--enable-new': o.enableNew = true; break;
       case '--project': o.project = true; break;
       // evidence --action retire: retire every item the ledger classes stale.
       case '--stale': o.stale = true; break;
@@ -865,6 +867,7 @@ Runtime verb arguments (accept --flag value or --flag=value):
       --model, --endpoint, --project,
       --off                              advise --action configure
       --harness, --tier, --model, --provider, --effort, --allow-unlisted   models --action bind (unbind: --harness, --tier); describe: --model [--provider]
+      --enable-new                          models --action sync (append the models the sync found new to the user-layer models.enabled and print them; without the flag no setting is written)
       --path, --exclude (repeatable)        leak-scan
       --slug | --path                       review --action check (at most one; with neither, the active feature)
       --seats <file>, --out <file>          review --action similar (the seats file, default the feature's review/seats.json; the list's file)

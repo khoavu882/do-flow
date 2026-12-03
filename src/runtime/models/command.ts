@@ -1,6 +1,7 @@
 'use strict';
 
-const { readCatalogue, mergeCatalogueEntries, syncHarness, syncAllHarnesses, workerDescriptor, workerIds, workerEntries } = require('./catalogue.ts');
+const { readCatalogue, mergeCatalogueEntries, syncHarness, syncAllHarnesses, workerDescriptor, workerIds, workerEntries, modelKey } = require('./catalogue.ts');
+const { enableNewModels } = require('./enable-new.ts');
 const { loginAnswers, loginCell } = require('../worker/login.ts');
 const { readAllowedModels, ORCHESTRATOR_KEY } = require('../worker/models.ts');
 const { finishRuntime, usageError } = require('../cli-result.ts');
@@ -38,6 +39,37 @@ function changeLines(h: any): string[] {
     ...(changes?.new?.length ? [`    new since the last sync: ${changes.new.join(', ')}`] : []),
     ...(changes?.removed?.length ? [`    no longer listed: ${changes.removed.join(', ')}`] : []),
   ];
+}
+
+/**
+ * `sync --enable-new`: appends the models this sync found new (`changes.new` of each synced entry) to the user layer's
+ * `models.enabled` and says what it did. A refusal, a worker session or a failed write writes nothing, prints the command that
+ * would do it and is not an error. Returns the `enableNew` object the JSON output carries. `entries` is harness id to entry.
+ */
+function enableNewAfterSync({ entries, env, projectRoot, syncOptions, json }: any): any {
+  const found: any[] = [];
+  for (const [id, h] of Object.entries<any>(entries)) {
+    for (const key of h.changes?.new ?? []) {
+      const model = (h.offeredModels || []).find((m: any) => modelKey(m) === key);
+      if (model) found.push({ harness: id, id: model.id, provider: model.provider ?? null, worker: workerDescriptor(id, { registry: syncOptions.registry, env, projectRoot, view: syncOptions.view }) });
+    }
+  }
+  const say = (text: string) => { if (!json) console.log(text); };
+  if (found.length === 0) {
+    say('--enable-new: no new models; models.enabled is unchanged.');
+    return { requested: true, added: [], present: [] };
+  }
+  const result = inWorkerSession(env)
+    ? { ok: false, reason: "this changes the user's model settings and is not run from a worker session; a person runs it from their own terminal", command: null, wanted: found.map((m) => m.id) }
+    : enableNewModels({ models: found, env, projectRoot });
+  if (!result.ok) {
+    say(`--enable-new: nothing was written (${result.reason}).`);
+    say(result.command ? `  To add them yourself: ${result.command}` : `  Add these to models.enabled in your user settings: ${result.wanted.join(', ')}`);
+    return { requested: true, added: [], present: [], refused: result.reason, wanted: result.wanted, ...(result.command ? { command: result.command } : {}) };
+  }
+  if (result.added.length > 0) say(`--enable-new: added to models.enabled (user layer, ${result.file}): ${result.added.join(', ')}`);
+  else say(`--enable-new: models.enabled already holds ${result.present.join(', ')}; nothing added.`);
+  return { requested: true, added: result.added, present: result.present, file: result.file };
 }
 
 /** Each worker's login answer by id, read from the `harness-login` store (172 IC-001; starts no process). The JSON key
@@ -226,6 +258,7 @@ async function handleModelsCommand({
   effort,
   tier,
   allowUnlisted = false,
+  enableNew = false,
   json = false,
   projectRoot = process.cwd(),
   env = process.env,
@@ -234,6 +267,8 @@ async function handleModelsCommand({
   syncOptions = {}, // test seam: execFileImpl / listExecImpl for the probes and the listing command, view (package view) for the worker list
 }: any): Promise<number> {
   const act = actionGiven ? action : (action || (positional && positional[0]) || 'list');
+
+  if (enableNew && act !== 'sync') return usageError('models', '--enable-new applies to --action sync only', json);
 
   if (act === 'sync') {
     if (harness) {
@@ -246,26 +281,31 @@ async function handleModelsCommand({
       mergeCatalogueEntries({ [harness]: res }, projectRoot);
       const logins = loginById({ env, projectRoot, view: syncOptions.view });
 
-      if (json) {
-        console.log(JSON.stringify({ ...res, loginState: stateOf(logins, harness) }, null, 2));
-      } else {
+      let enabled: any = null;
+      if (!json) {
         console.log(`Synced harness '${harness}': ${cellOf(logins, harness)}, mode: ${res.detectedMode}, billing: ${res.derivedBilling}, models: ${res.offeredModels.length}${listNote(res)}`);
         for (const line of changeLines(res)) console.log(line);
       }
+      if (enableNew) enabled = enableNewAfterSync({ entries: { [harness]: res }, env, projectRoot, syncOptions, json });
+      if (json) console.log(JSON.stringify({ ...res, loginState: stateOf(logins, harness), ...(enabled ? { enableNew: enabled } : {}) }, null, 2));
       return finishRuntime(0);
     }
 
     const catalogue = await syncAllHarnesses({ ...syncOptions, projectRoot, env });
     const logins = loginById({ env, projectRoot, view: syncOptions.view });
-    if (json) {
-      const harnesses = Object.fromEntries(Object.entries<any>(catalogue.harnesses).map(([id, h]) => [id, { ...h, loginState: stateOf(logins, id) }]));
-      console.log(JSON.stringify({ ...catalogue, harnesses }, null, 2));
-    } else {
+    if (!json) {
       console.log(`Synced ${Object.keys(catalogue.harnesses).length} harness(es) at ${catalogue.syncedAt}`);
       for (const [id, h] of Object.entries<any>(catalogue.harnesses)) {
         console.log(`  ${id.padEnd(14)} mode: ${h.detectedMode.padEnd(14)} billing: ${h.derivedBilling.padEnd(9)} models: ${h.offeredModels.length} login: ${cellOf(logins, id)}${listNote(h)}`);
         for (const line of changeLines(h)) console.log(line);
       }
+    }
+    // Only the harnesses this sync read: a catalogue entry of a worker no longer present keeps its old report.
+    const synced = Object.fromEntries(workerIds({ env, projectRoot, view: syncOptions.view }).filter((id: string) => catalogue.harnesses[id]).map((id: string) => [id, catalogue.harnesses[id]]));
+    const enabled = enableNew ? enableNewAfterSync({ entries: synced, env, projectRoot, syncOptions, json }) : null;
+    if (json) {
+      const harnesses = Object.fromEntries(Object.entries<any>(catalogue.harnesses).map(([id, h]) => [id, { ...h, loginState: stateOf(logins, id) }]));
+      console.log(JSON.stringify({ ...catalogue, harnesses, ...(enabled ? { enableNew: enabled } : {}) }, null, 2));
     }
     return finishRuntime(0);
   }
