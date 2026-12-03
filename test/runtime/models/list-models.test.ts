@@ -60,15 +60,17 @@ test('every registry modelList recipe names a parser in the closed set, and a co
   for (const entry of registry.harnesses) {
     const list = entry.worker.modelList;
     assert.ok(list, `${entry.id} declares modelList`);
-    if (list.status === 'supported') {
+    if (list.status === 'supported' && Object.hasOwn(list, 'argv')) {
       assert.ok(parserFor(list), `${entry.id} parse ${list.parse}`);
       assert.ok(list.argv.length > 0 && list.argv.every((item: string) => !item.includes('{')));
+    } else if (list.status === 'supported') {
+      assert.equal(Object.hasOwn(list, 'file') !== Object.hasOwn(list, 'static'), true, `${entry.id} names one of file and static`);
     } else {
       assert.equal(list.status, 'none-recorded');
       assert.ok(list.reason.length > 0);
     }
   }
-  assert.deepEqual(registry.harnesses.filter((h: any) => h.worker.modelList.status === 'supported').map((h: any) => h.id).sort(), ['antigravity', 'opencode', 'pi']);
+  assert.deepEqual(registry.harnesses.filter((h: any) => h.worker.modelList.status === 'supported').map((h: any) => h.id).sort(), ['antigravity', 'claude', 'codex', 'opencode', 'pi']);
 });
 
 test('listHarnessModels runs the recipe through the injected exec and parses its output', async () => {
@@ -84,7 +86,7 @@ test('listHarnessModels runs the recipe through the injected exec and parses its
 });
 
 test('a harness with no listing command is none-recorded and starts nothing', async () => {
-  for (const id of ['claude', 'codex', 'copilot', 'kiro']) {
+  for (const id of ['copilot', 'kiro']) {
     const out = await listHarnessModels({ descriptor: descriptorOf(id), binaryPath: BIN, execImpl: async () => { throw new Error('must not run'); } });
     assert.equal(out.status, 'none-recorded', id);
     assert.deepEqual(out.models, []);

@@ -55,9 +55,9 @@ test('sync keeps only usable ids and records how many were left out and whether 
 
 test('a harness with no listing command gets an empty list and a field saying why', async () => {
   const home = suiteTempDir('doflow-test-sync-home-');
-  const env = pathWith(['opencode', 'claude']);
+  const env = pathWith(['opencode', 'copilot']);
   const calls: string[][] = [];
-  const res = await syncHarness('claude', { execFileImpl: runner(LIST, calls), homeDir: home, env });
+  const res = await syncHarness('copilot', { execFileImpl: runner(LIST, calls), homeDir: home, env });
   assert.deepEqual(res.offeredModels, []);
   assert.equal(res.modelList.status, 'none-recorded');
   assert.match(res.modelList.reason, /\S/);
@@ -123,14 +123,14 @@ test('a list written before the listing path existed (no modelList field) is not
 test('syncAllHarnesses carries each harness previous list into its own listing', async () => {
   const project = suiteTempDir('doflow-test-sync-project-');
   const home = suiteTempDir('doflow-test-sync-home-');
-  const env = pathWith(['opencode', 'claude']);
+  const env = pathWith(['opencode', 'copilot']);
   const first = await syncAllHarnesses({ projectRoot: project, homeDir: home, env, execFileImpl: runner(LIST) });
   assert.deepEqual(first.harnesses.opencode.offeredModels.map((m: any) => m.id), ['claude-x', 'gpt-y']);
   const second = await syncAllHarnesses({ projectRoot: project, homeDir: home, env, execFileImpl: runner(new Error('offline')) });
   assert.equal(second.harnesses.opencode.modelList.stale, true);
   assert.deepEqual(second.harnesses.opencode.offeredModels.map((m: any) => m.id), ['claude-x', 'gpt-y']);
   assert.deepEqual(readCatalogue(project, { homeDir: home }).harnesses.opencode.modelList.status, 'failed');
-  assert.equal(second.harnesses.claude.modelList.status, 'none-recorded');
+  assert.equal(second.harnesses.copilot.modelList.status, 'none-recorded');
 });
 
 test('169 sync stores the listed columns per model and records which columns were read', async () => {
