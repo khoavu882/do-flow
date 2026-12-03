@@ -45,7 +45,9 @@ function readHomeFile(file: string, home: string): { text: string } | { reason: 
     const root = fs.realpathSync(home);
     const real = fs.realpathSync(path.join(root, ...segments));
     if (real !== root && !real.startsWith(root + path.sep)) return { reason: 'the path resolves outside the home directory' };
-    fd = fs.openSync(real, 'r');
+    // Check before opening: opening a FIFO for reading blocks until a writer appears.
+    if (!fs.statSync(real).isFile()) return { reason: 'it is not a regular file' };
+    fd = fs.openSync(real, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return { reason: 'it is not a regular file' };
     const over = { reason: `it is over ${FILE_MAX_BYTES / (1024 * 1024)} MiB` };

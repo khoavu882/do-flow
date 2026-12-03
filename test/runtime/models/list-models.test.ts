@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const { tempDir } = require('../../helper/tmp.ts');
 const { parseLines, parseTsvFirstColumn, parseTableColumn, parserFor } = require('../../../src/runtime/models/parsers.ts');
 const { listHarnessModels, FILE_MAX_BYTES } = require('../../../src/runtime/models/list-models.ts');
+const { makeFifo, unblockAfter } = require('../../helper/fifo.ts');
 const { loadRegistry } = require('../../../src/registry/index.ts');
 
 const REPO = path.resolve(__dirname, '../../..');
@@ -468,4 +469,18 @@ test('182 a static list holding no usable id is a failed listing; a command list
   assert.match(none.reason, /lists no model ids \(1 rejected as not model ids\)/);
   const command = await listHarnessModels({ descriptor: descriptorOf('antigravity'), binaryPath: BIN, execImpl: async () => AGY });
   assert.equal(command.source, 'command');
+});
+
+test('182 a FIFO at the file-source path is a failed listing at once, never a wait for a writer', async (t: any) => {
+  const h = homeWith(t, cacheOf());
+  if (!makeFifo(h.file)) return t.skip('mkfifo is not available');
+  const stop = unblockAfter(h.file, 1500);
+  const started = Date.now();
+  try {
+    const out = await listCodex(h.env);
+    assert.ok(Date.now() - started < 1000, 'the read waited for a writer on the FIFO');
+    assert.equal(out.status, 'failed');
+    assert.match(out.reason, /it is not a regular file$/);
+    assert.deepEqual(out.models, []);
+  } finally { await stop(); }
 });

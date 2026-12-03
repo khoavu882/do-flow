@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { makeFifo, unblockAfter } = require('../helper/fifo.ts');
 const { createScratch, childEnv } = require('../helper/scratch-env.ts');
 const { linkBin } = require('../helper/fake-harness-cli.ts');
 const { handleModelsCommand } = require('../../src/runtime/models/command.ts');
@@ -129,4 +130,19 @@ test('the doctor models view reads a file and starts no process', SKIP, async ()
   const s = setup('doflow-detect-doctor-view-', { listed: ['gpt-a', 'gpt-x'], held: ['gpt-a'], agyDays: 12 });
   const res = await captured(async () => workerPoolDoctorView({ projectRoot: s.project, env: s.env }));
   assert.deepEqual(res.calls, []);
+});
+
+test('a FIFO at the file-source path neither blocks list nor doctor, and detects nothing for it', SKIP, async (t: any) => {
+  const s = setup('doflow-detect-fifo-', { listed: ['gpt-a', 'gpt-x'], held: ['gpt-a'] });
+  if (!makeFifo(path.join(s.scratch.home, '.codex', 'models_cache.json'))) return t.skip('mkfifo is not available');
+  const stop = unblockAfter(path.join(s.scratch.home, '.codex', 'models_cache.json'), 2000);
+  const started = Date.now();
+  try {
+    const res = await list(s);
+    const doctorView = await captured(async () => workerPoolDoctorView({ projectRoot: s.project, env: s.env }));
+    assert.ok(Date.now() - started < 1500, 'a read waited for a writer on the FIFO');
+    assert.equal(res.code, 0);
+    assert.doesNotMatch(res.out, /gpt-x|codex: \d+ models? not in your catalogue/);
+    assert.deepEqual(doctorView.code.models.detected, [], 'doctor detects nothing for the unreadable source');
+  } finally { await stop(); }
 });
