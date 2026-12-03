@@ -8,6 +8,7 @@ const { loadRegistry } = require('../../registry/index.ts');
 const { validateWorker } = require('../../registry/index.ts');
 const { REPO_ROOT } = require('../../helper/repo-root.ts');
 const { PARSERS } = require('./parsers.ts');
+const { packageModelListFault } = require('../../registry/model-parts.ts');
 
 /** IC-007: digest a worker descriptor using readiness's stable JSON representation. */
 function descriptorDigest(worker: any): string {
@@ -81,6 +82,8 @@ function workerCatalogue({ registry, view, repoRoot = REPO_ROOT }: any = {}): Ar
         const errors: string[] = [];
         const location = `package '${pkg.id}' worker '${c.id}'`;
         validateWorker(rawWorker, location, errors);
+        const fileFault = packageModelListFault(rawWorker);
+        if (fileFault) errors.push(`${location} worker 'modelList': ${fileFault}`);
         if (rawWorker?.structuredOutput?.parser && !Object.hasOwn(PARSERS, rawWorker.structuredOutput.parser)) {
           errors.push(`parser '${rawWorker.structuredOutput.parser}' is not in core PARSERS`);
         }

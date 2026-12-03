@@ -335,7 +335,15 @@ function levelOrderProblem(harnesses: any[]): string | null {
   return null;
 }
 
+/** A package worker may not read a file from the user's home: that is for a built-in harness, whose recipe ships reviewed with DoFlow.
+ * Returns the refusal, or null (a `static` or `argv` source, or no list). */
+const PACKAGE_FILE_SOURCE_FAULT = 'a package worker cannot use a file source (a built-in harness can)';
+function packageModelListFault(worker: any): string | null {
+  return isObject(worker?.modelList) && Object.hasOwn(worker.modelList, 'file') ? PACKAGE_FILE_SOURCE_FAULT : null;
+}
+
 module.exports = {
+  PACKAGE_FILE_SOURCE_FAULT, packageModelListFault,
   TRANSPORT_KINDS, SEPARATORS, PROVIDER_RE, EFFORT_RE, ENV_NAME_RE, COLUMN_TARGETS, LEVELS_MAX,
   FILE_PARSE, validateModelParts, validateModelListColumns, validateModelListFile, validateModelListStatic, levelOrderProblem,
 };
