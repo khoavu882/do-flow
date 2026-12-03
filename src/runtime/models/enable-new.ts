@@ -62,8 +62,9 @@ function enableNewModels({ models, env = process.env, projectRoot = process.cwd(
       const added: string[] = [];
       for (const model of models) {
         const entry = entryFor(model);
+        // `added` is part of the list searched, so a repeated entry is found there and never added twice.
         if (enabledIn([...current, ...added], model.id, model.provider ?? null, model.worker)) { if (!present.includes(entry)) present.push(entry); }
-        else if (!added.includes(entry)) added.push(entry);
+        else added.push(entry);
       }
       if (added.length === 0) return { ok: true, file, added, present };
 
