@@ -9,7 +9,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { tempDir } = require('../../helper/tmp.ts');
 const { parseLines, parseTsvFirstColumn, parseTableColumn, parserFor } = require('../../../src/runtime/models/parsers.ts');
-const { listHarnessModels } = require('../../../src/runtime/models/list-models.ts');
+const { listHarnessModels, FILE_MAX_BYTES } = require('../../../src/runtime/models/list-models.ts');
 const { loadRegistry } = require('../../../src/registry/index.ts');
 
 const REPO = path.resolve(__dirname, '../../..');
@@ -388,7 +388,7 @@ test('182 AC-006 a missing, unreadable, truncated, wrong-shape, empty-list or ov
   await failed(JSON.stringify({ other: [] }), /has no 'models' field/);
   await failed(cacheOf([{ slug: 'a', visibility: 'hide' }, { slug: 'b', visibility: 'hide' }]), /no model ids that the json-array-field parser reads where visibility is "list"/);
   await failed(cacheOf([{ slug: '--bad', visibility: 'list' }, { slug: 'two words', visibility: 'list' }]), /\(2 rejected as not model ids\)/);
-  await failed(cacheOf([{ slug: 'x', visibility: 'list', pad: 'p'.repeat(256 * 1024) }]), /it is over 256 KiB/);
+  await failed(cacheOf([{ slug: 'x', visibility: 'list', pad: 'p'.repeat(FILE_MAX_BYTES) }]), /it is over 2 MiB/);
   await failed(null, /it is not a regular file/, ({ file }) => { fs.mkdirSync(file, { recursive: true }); });
   if (process.platform !== 'win32' && process.getuid?.() !== 0) await failed(cacheOf(), /it cannot be read \(permission\)/, ({ file }) => { fs.chmodSync(file, 0o000); });
 });
@@ -408,6 +408,38 @@ test('182 a file whose realpath leaves the home directory is refused, and a syml
   fs.mkdirSync(path.dirname(inside.file), { recursive: true });
   fs.symlinkSync(path.join(inside.home, 'real', 'cache.json'), inside.file);
   assert.deepEqual((await listCodex(inside.env)).models.map((m: any) => m.id), ['inside-model']);
+});
+
+test('182 a file of exactly the cap is read, and one byte more is refused', async (t: any) => {
+  const base = cacheOf([{ slug: 'at-the-cap', visibility: 'list' }]);
+  const sized = (bytes: number) => base + ' '.repeat(bytes - Buffer.byteLength(base));
+  const exact = homeWith(t, sized(FILE_MAX_BYTES));
+  assert.equal(fs.statSync(exact.file).size, FILE_MAX_BYTES);
+  const ok = await listCodex(exact.env);
+  assert.equal(ok.status, 'listed');
+  assert.deepEqual(ok.models.map((m: any) => m.id), ['at-the-cap']);
+  const over = homeWith(t, sized(FILE_MAX_BYTES + 1));
+  const refused = await listCodex(over.env);
+  assert.equal(refused.status, 'failed');
+  assert.match(refused.reason, /^~\/\.codex\/models_cache\.json: it is over 2 MiB$/);
+});
+
+test('182 escape sequences in a file source display_name are cleaned', async (t: any) => {
+  const h = homeWith(t, cacheOf([{ slug: 'model-esc', display_name: `\u001b[31mRed\u001b[0m \u001b]0;title\u0007Name\r`, visibility: 'list' }]));
+  assert.deepEqual((await listCodex(h.env)).models, [{ id: 'model-esc', displayName: 'Red Name' }]);
+});
+
+test('182 a symlink to a sibling directory that shares the home prefix is refused', { skip: process.platform === 'win32' ? 'symlinks' : false }, async (t: any) => {
+  const h = homeWith(t, null);
+  const sibling = `${h.home}2`;
+  t.after(() => fs.rmSync(sibling, { recursive: true, force: true }));
+  fs.mkdirSync(sibling);
+  fs.writeFileSync(path.join(sibling, 'cache.json'), cacheOf([{ slug: 'sibling-model', visibility: 'list' }]));
+  fs.mkdirSync(path.dirname(h.file), { recursive: true });
+  fs.symlinkSync(path.join(sibling, 'cache.json'), h.file);
+  const out = await listCodex(h.env);
+  assert.equal(out.status, 'failed');
+  assert.match(out.reason, /the path resolves outside the home directory/);
 });
 
 test('182 a recipe path the registry check would refuse is refused again at run time', async (t: any) => {

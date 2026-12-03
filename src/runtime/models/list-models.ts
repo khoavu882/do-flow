@@ -17,6 +17,8 @@ import type { ListedModel, ParseTally } from './parsers.ts';
 const LIST_TIMEOUT_MS = 20000;
 /** The listing is another program's output: read at most this much of it (the process is ended past it), keep at most this many ids. */
 const LIST_MAX_BYTES = 256 * 1024;
+/** A `file` source is a JSON cache the harness keeps, which can be larger than a command's output: read at most this much of it. */
+const FILE_MAX_BYTES = 2 * 1024 * 1024;
 const LIST_MAX_MODELS = 500;
 
 /** Where a listing came from: the harness's CLI, a file it keeps, or the registry's own fixed list. */
@@ -34,7 +36,7 @@ function homeOf(env: any, homeDir?: string): string {
 }
 
 /** The text of a `file` source (`~/<segments>` under `home`), or why it cannot be used. The file is only read: it must resolve,
- * after symbolic links, to a regular file inside the real home directory, and must not be over `LIST_MAX_BYTES`. */
+ * after symbolic links, to a regular file inside the real home directory, and must not be over `FILE_MAX_BYTES`. */
 function readHomeFile(file: string, home: string): { text: string } | { reason: string } {
   const segments = typeof file === 'string' && file.startsWith('~/') ? file.slice(2).split('/') : [];
   if (segments.length === 0 || segments.some((segment) => segment === '' || segment === '.' || segment === '..')) return { reason: 'the recipe path is not under the home directory' };
@@ -46,14 +48,15 @@ function readHomeFile(file: string, home: string): { text: string } | { reason: 
     fd = fs.openSync(real, 'r');
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return { reason: 'it is not a regular file' };
-    if (stat.size > LIST_MAX_BYTES) return { reason: `it is over ${LIST_MAX_BYTES / 1024} KiB` };
-    const buffer = Buffer.alloc(LIST_MAX_BYTES + 1);
+    const over = { reason: `it is over ${FILE_MAX_BYTES / (1024 * 1024)} MiB` };
+    if (stat.size > FILE_MAX_BYTES) return over;
+    const buffer = Buffer.alloc(FILE_MAX_BYTES + 1);
     let length = 0;
     for (;;) {
       const read = fs.readSync(fd, buffer, length, buffer.length - length, null);
       if (read === 0) break;
       length += read;
-      if (length > LIST_MAX_BYTES) return { reason: `it is over ${LIST_MAX_BYTES / 1024} KiB` };
+      if (length > FILE_MAX_BYTES) return over;
     }
     return { text: buffer.toString('utf8', 0, length) };
   } catch (error: any) {
@@ -122,4 +125,4 @@ async function listHarnessModels({ descriptor, execImpl, binaryPath, env, cwd, h
   };
 }
 
-module.exports = { LIST_MAX_BYTES, LIST_MAX_MODELS, LIST_TIMEOUT_MS, listHarnessModels };
+module.exports = { FILE_MAX_BYTES, LIST_MAX_BYTES, LIST_MAX_MODELS, LIST_TIMEOUT_MS, listHarnessModels };
