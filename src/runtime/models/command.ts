@@ -2,6 +2,8 @@
 
 const { readCatalogue, mergeCatalogueEntries, syncHarness, syncAllHarnesses, workerDescriptor, workerIds, workerEntries, modelKey } = require('./catalogue.ts');
 const { enableNewModels } = require('./enable-new.ts');
+const { detectNewModels } = require('./detect-new.ts');
+const { suggestionLine, suggestionLines } = require('./suggest-text.ts');
 const { loginAnswers, loginCell } = require('../worker/login.ts');
 const { readAllowedModels, ORCHESTRATOR_KEY } = require('../worker/models.ts');
 const { finishRuntime, usageError } = require('../cli-result.ts');
@@ -32,9 +34,6 @@ function listNote(h: any): string {
   return cut.length ? ` [${cut.join('; ')}]` : '';
 }
 
-/** The command that enables what is pending: one harness's, or every harness's. */
-const enableCommand = (harness?: string): string => `doflow models --action sync${harness ? ` --harness ${harness}` : ''} --enable-new`;
-
 /** The keys `h.changes.pending` holds that `allowed` (the `models.enabled` list) does not already match: the reported-new models still to enable. */
 function notYetEnabled(h: any, allowed: string[], worker: any): string[] {
   const pending: string[] = Array.isArray(h?.changes?.pending) ? h.changes.pending : [];
@@ -43,13 +42,13 @@ function notYetEnabled(h: any, allowed: string[], worker: any): string[] {
 }
 
 /** The lines under a sync line that say which models appeared or went since the previous sync (none for a first sync or a failed listing),
- * and, with `pending` (the reported-new models not yet enabled; left out under `--enable-new`), the command that enables them. */
+ * and, with `pending` (the reported-new models not yet enabled; left out under `--enable-new`), the suggestion that enables them. */
 function changeLines(h: any, pending: string[] = []): string[] {
   const changes = h.changes;
   return [
     ...(changes?.new?.length ? [`    new since the last sync: ${changes.new.join(', ')}`] : []),
     ...(changes?.removed?.length ? [`    no longer listed: ${changes.removed.join(', ')}`] : []),
-    ...(pending.length ? [`    not yet enabled: ${pending.join(', ')}; enable them with \`${enableCommand(h.harnessId)}\``] : []),
+    ...(pending.length ? [`    ${suggestionLine({ harness: h.harnessId, pending })}`] : []),
   ];
 }
 
@@ -254,8 +253,10 @@ function handleList({ json, projectRoot, env, syncOptions = {} }: any): number {
     }
   }
   const harnesses = view.harnesses;
+  // What a sync would find different, read without running anything (a file or fixed list again, or the age of a command's entry).
+  const detected = detectNewModels({ registry: syncOptions.registry, catalogue, env, projectRoot, view: syncOptions.view, allowed });
   if (json) {
-    console.log(JSON.stringify({ primary: view.primary, bindings: view.bindings, harnesses, models }, null, 2));
+    console.log(JSON.stringify({ primary: view.primary, bindings: view.bindings, harnesses, models, detected }, null, 2));
     return finishRuntime(0);
   }
   const primary = view.primary && view.primary.harness ? `${view.primary.harness}${view.primary.model ? ` running ${view.primary.model}` : ''} (${view.primary.state})` : 'unknown';
@@ -272,8 +273,8 @@ function handleList({ json, projectRoot, env, syncOptions = {} }: any): number {
     console.log(`  ${'HARNESS'.padEnd(14)} ${'MODEL'.padEnd(28)} ${head} ${'LOGIN'.padEnd(12)} ${'STATUS'}`);
     for (const row of models) console.log(`  ${row.harness.padEnd(14)} ${row.model.padEnd(28)} ${columnsOf(row).map((cell, i) => cell.padEnd(COLUMN_WIDTHS[i])).join(' ')} ${row.loginState.padEnd(12)} ${row.status}`);
     console.log(NOT_LISTED_FOOTER);
-    const pending = Object.entries<any>(catalogue?.harnesses || {}).map(([id, h]) => [id, notYetEnabled(h, allowed, workerDescriptor(id, { registry: syncOptions.registry, env, projectRoot, view: syncOptions.view }))] as const).filter(([, keys]) => keys.length > 0);
-    if (pending.length > 0) console.log(`New models not yet enabled (${pending.map(([id, keys]) => `${id}: ${keys.join(', ')}`).join('; ')}): run \`${enableCommand()}\` to add them to models.enabled.`);
+    const pending = Object.entries<any>(catalogue?.harnesses || {}).map(([id, h]) => ({ harness: id, pending: notYetEnabled(h, allowed, workerDescriptor(id, { registry: syncOptions.registry, env, projectRoot, view: syncOptions.view })) })).filter((finding) => finding.pending.length > 0);
+    for (const line of suggestionLines([...pending, ...detected])) console.log(line);
   } else {
     console.log('No observed models. Run `doflow models --action sync` to read each harness\'s own model list.');
   }

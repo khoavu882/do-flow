@@ -1110,6 +1110,7 @@ function workerPoolDoctorView({
   env = process.env, projectRoot, repoRoot = REPO_ROOT,
 }: any = {}) {
   const { readCatalogue } = require('./models/catalogue.ts');
+  const { detectNewModels } = require('./models/detect-new.ts');
   const { readAllowedModels } = require('./worker/models.ts');
   const { enabledIn } = require('./worker/model-choice.ts');
   const { readWorkerBilling, effectiveBilling } = require('./settings/worker-billing.ts');
@@ -1154,6 +1155,9 @@ function workerPoolDoctorView({
     });
   }
 
+  // What a sync would find different (182), read without a process or the network; it adds no warning and no finding.
+  const detected = detectNewModels({ registry: reg, catalogue, env, projectRoot: root, allowed });
+
   return {
     state: catalogue ? 'synced' : 'unsynced',
     syncedAt: catalogue?.syncedAt || null,
@@ -1162,6 +1166,7 @@ function workerPoolDoctorView({
       enabledCount: enabledModelIds.size,
       listedCount: observedModelIds.size,
       enabled: allowed,
+      detected,
     },
   };
 }
@@ -1421,6 +1426,9 @@ async function handleDoctorCommand({ json = false, repoRoot, projectRoot = proce
       for (const p of h.login.providers) console.log(`    ${p.id}: ${p.state}${p.mode ? `, ${p.mode}` : ''}`);
     }
     console.log(`  Models: ${report.workerPool.models.enabledCount} enabled, ${report.workerPool.models.listedCount} listed`);
+    // One line, the same sentences `models --action list` prints; it is not a finding and does not change the exit code.
+    const suggestions = require('./models/suggest-text.ts').suggestionLines(report.workerPool.models.detected ?? []);
+    if (suggestions.length > 0) console.log(`  Detected: ${suggestions.join(' | ')}`);
   }
 
   console.log('\n[Revisit triggers]');

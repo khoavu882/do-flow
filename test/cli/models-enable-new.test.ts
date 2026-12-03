@@ -52,7 +52,7 @@ test('without --enable-new a sync that finds new models leaves the settings byte
   assert.equal(second.code, 0);
   assert.match(second.out, /new since the last sync: p\/fresh/);
   assert.match(second.out, /new since the last sync: agy-fresh/);
-  assert.match(second.out, /not yet enabled: p\/fresh; enable them with `doflow models --action sync --harness opencode --enable-new`/, 'the sync suggests how to enable them');
+  assert.match(second.out, /opencode: 1 model not yet enabled \(p\/fresh\)\. Run: doflow models --action sync --harness opencode --enable-new/, 'the sync suggests how to enable them');
   assert.doesNotMatch(second.out, /--enable-new: /, 'and runs nothing');
   assert.equal(s.settings(), before);
   assert.deepEqual(fs.readdirSync(path.dirname(s.settingsFile)).filter((name: string) => name.startsWith('settings')), ['settings.json'], 'no backup or lock file either');
@@ -65,7 +65,7 @@ test('a sync of one harness without --enable-new leaves the settings byte for by
   const second = await s.sync({ harness: 'opencode' }, { opencode: 'p/old\np/fresh\n' });
   assert.equal(second.code, 0);
   assert.match(second.out, /new since the last sync: p\/fresh/);
-  assert.match(second.out, /enable them with `doflow models --action sync --harness opencode --enable-new`/);
+  assert.match(second.out, /Run: doflow models --action sync --harness opencode --enable-new/);
   assert.doesNotMatch(second.out, /--enable-new: /);
   assert.equal(s.settings(), before);
   assert.deepEqual(fs.readdirSync(path.dirname(s.settingsFile)).filter((name: string) => name.startsWith('settings')), ['settings.json'], 'no backup or lock file either');
@@ -202,11 +202,11 @@ test('a model reported new stays pending over a sync that finds nothing new, unt
   await s.sync({}, { opencode: 'p/old\n', agy: 'agy-old\tOld\n' });
   assert.deepEqual(readCatalogue(s.project).harnesses.opencode.changes.pending, [], 'a first sync has nothing pending');
   const found = await s.sync({}, { opencode: 'p/old\np/fresh\n' });
-  assert.match(found.out, /not yet enabled: p\/fresh; enable them with `doflow models --action sync --harness opencode --enable-new`/);
+  assert.match(found.out, /opencode: 1 model not yet enabled \(p\/fresh\)\. Run: doflow models --action sync --harness opencode --enable-new/);
   const quiet = await s.sync({});
   assert.equal(readCatalogue(s.project).harnesses.opencode.changes.new.length, 0, 'changes.new keeps its meaning: since the previous sync');
   assert.deepEqual(readCatalogue(s.project).harnesses.opencode.changes.pending, ['p/fresh']);
-  assert.match(quiet.out, /not yet enabled: p\/fresh/);
+  assert.match(quiet.out, /opencode: 1 model not yet enabled \(p\/fresh\)/);
   assert.equal(enabledOf(s), undefined);
   const enabled = await s.sync({ enableNew: true });
   assert.match(enabled.out, /--enable-new: added to models.enabled \(user layer, .*settings\.json\): p\/fresh\n/);
@@ -223,7 +223,7 @@ test('models list tells which models are still pending and what enables them, an
   await s.sync({}, { opencode: 'p/old\n', agy: 'agy-old\tOld\n' });
   await s.sync({}, { opencode: 'p/old\np/fresh\n', agy: 'agy-old\tOld\nagy-fresh\tFresh\n' });
   const out = await s.sync({ action: 'list' });
-  assert.match(out.out, /New models not yet enabled \(opencode: p\/fresh\): run `doflow models --action sync --enable-new` to add them to models\.enabled\./);
+  assert.match(out.out, /\nopencode: 1 model not yet enabled \(p\/fresh\)\. Run: doflow models --action sync --harness opencode --enable-new\n/);
   assert.doesNotMatch(out.out, /agy-fresh\)/);
 });
 
