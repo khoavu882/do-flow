@@ -250,7 +250,7 @@ test('182 diffOffered reports nothing on a first sync, without a baseline list, 
   assert.deepEqual(diffOffered(entryOf(['a', 'z'], { status: 'failed', reason: 'offline', stale: true }) as any, entryOf(['a', 'n'])), { new: ['n'], removed: ['z'] }, 'a kept stale list is still the baseline');
 });
 
-test('182 AC-003 the first sync of a harness reports no new model; a second where one id came and one went reports both; a failed third reports none', { skip: process.platform === 'win32' && 'the fake CLI is linked by symlink on POSIX' }, async () => {
+test('182 AC-003 the first sync of a harness reports no new model; a second where one id came and one went reports both; a failed third reports none new', { skip: process.platform === 'win32' && 'the fake CLI is linked by symlink on POSIX' }, async () => {
   const { createScratch, childEnv } = require('../../helper/scratch-env.ts');
   const { linkBin } = require('../../helper/fake-harness-cli.ts');
   const scratch = createScratch('doflow-catalogue-changes-');
@@ -273,7 +273,7 @@ test('182 AC-003 the first sync of a harness reports no new model; a second wher
 
   const third = await sync(new Error('offline'));
   assert.equal(third.harnesses.opencode.modelList.status, 'failed');
-  assert.equal(third.harnesses.opencode.changes, undefined);
+  assert.deepEqual([third.harnesses.opencode.changes.new, third.harnesses.opencode.changes.removed, third.harnesses.opencode.changes.pending], [[], [], ['p/fresh']], 'a failed listing reports nothing new and keeps what was pending');
   assert.deepEqual(third.harnesses.opencode.offeredModels.map((m: any) => m.id), ['stays', 'fresh']);
 
   const fourth = await sync('p/stays\np/fresh\n');

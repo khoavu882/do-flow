@@ -32,31 +32,45 @@ function listNote(h: any): string {
   return cut.length ? ` [${cut.join('; ')}]` : '';
 }
 
-/** The lines under a sync line that say which models appeared or went since the previous sync (none for a first sync or a failed listing). */
-function changeLines(h: any): string[] {
+/** The command that enables what is pending: one harness's, or every harness's. */
+const enableCommand = (harness?: string): string => `doflow models --action sync${harness ? ` --harness ${harness}` : ''} --enable-new`;
+
+/** The keys `h.changes.pending` holds that `allowed` (the `models.enabled` list) does not already match: the reported-new models still to enable. */
+function notYetEnabled(h: any, allowed: string[], worker: any): string[] {
+  const pending: string[] = Array.isArray(h?.changes?.pending) ? h.changes.pending : [];
+  const offered: any[] = Array.isArray(h?.offeredModels) ? h.offeredModels : [];
+  return pending.filter((key) => { const m = offered.find((o) => modelKey(o) === key); return !m || !enabledIn(allowed, m.id, m.provider ?? null, worker); });
+}
+
+/** The lines under a sync line that say which models appeared or went since the previous sync (none for a first sync or a failed listing),
+ * and, with `pending` (the reported-new models not yet enabled; left out under `--enable-new`), the command that enables them. */
+function changeLines(h: any, pending: string[] = []): string[] {
   const changes = h.changes;
   return [
     ...(changes?.new?.length ? [`    new since the last sync: ${changes.new.join(', ')}`] : []),
     ...(changes?.removed?.length ? [`    no longer listed: ${changes.removed.join(', ')}`] : []),
+    ...(pending.length ? [`    not yet enabled: ${pending.join(', ')}; enable them with \`${enableCommand(h.harnessId)}\``] : []),
   ];
 }
 
 /**
- * `sync --enable-new`: appends the models this sync found new (`changes.new` of each synced entry) to the user layer's
- * `models.enabled` and says what it did. A refusal, a worker session or a failed write writes nothing, prints the command that
- * would do it and is not an error. Returns the `enableNew` object the JSON output carries. `entries` is harness id to entry.
+ * `sync --enable-new`: appends the models still pending on each synced entry (`changes.pending`: every model reported new and not
+ * yet enabled, from this sync and earlier ones) to the user layer's `models.enabled` and says what it did. When the write is made
+ * the pending ids are cleared from the catalogue (those `models.enabled` already held too); a refusal, a worker session or a
+ * failed write writes nothing, keeps them pending, prints the command that would do it and is not an error. Returns the
+ * `enableNew` object the JSON output carries. `entries` is harness id to entry (cleared in place).
  */
 function enableNewAfterSync({ entries, env, projectRoot, syncOptions, json }: any): any {
   const found: any[] = [];
   for (const [id, h] of Object.entries<any>(entries)) {
-    for (const key of h.changes?.new ?? []) {
+    for (const key of h.changes?.pending ?? []) {
       const model = (h.offeredModels || []).find((m: any) => modelKey(m) === key);
-      if (model) found.push({ harness: id, id: model.id, provider: model.provider ?? null, worker: workerDescriptor(id, { registry: syncOptions.registry, env, projectRoot, view: syncOptions.view }) });
+      if (model) found.push({ harness: id, key, id: model.id, provider: model.provider ?? null, worker: workerDescriptor(id, { registry: syncOptions.registry, env, projectRoot, view: syncOptions.view }) });
     }
   }
   const say = (text: string) => { if (!json) console.log(text); };
   if (found.length === 0) {
-    say('--enable-new: no new models; models.enabled is unchanged.');
+    say('--enable-new: nothing pending; models.enabled is unchanged.');
     return { requested: true, added: [], present: [] };
   }
   const result = inWorkerSession(env)
@@ -67,9 +81,25 @@ function enableNewAfterSync({ entries, env, projectRoot, syncOptions, json }: an
     say(result.command ? `  To add them yourself: ${result.command}` : `  Add these to models.enabled in your user settings: ${result.wanted.join(', ')}`);
     return { requested: true, added: [], present: [], refused: result.reason, wanted: result.wanted, ...(result.command ? { command: result.command } : {}) };
   }
+  // Every pending model is in models.enabled now (added or already there), so none stays pending.
+  const cleared = clearPending(found, entries, projectRoot);
   if (result.added.length > 0) say(`--enable-new: added to models.enabled (user layer, ${result.file}): ${result.added.join(', ')}`);
   else say(`--enable-new: models.enabled already holds ${result.present.join(', ')}; nothing added.`);
-  return { requested: true, added: result.added, present: result.present, file: result.file };
+  return { requested: true, added: result.added, present: result.present, file: result.file, ...(cleared ? {} : { pendingKept: true }) };
+}
+
+/** Removes the enabled models' keys from `changes.pending` of each harness's entry, in the catalogue (the entry as it is now) and in `entries`. Returns false when the catalogue could not be written. */
+function clearPending(found: any[], entries: Record<string, any>, projectRoot: string): boolean {
+  const byHarness = new Map<string, Set<string>>();
+  for (const m of found) byHarness.set(m.harness, (byHarness.get(m.harness) ?? new Set<string>()).add(m.key));
+  const updates: Record<string, any> = {};
+  const current = readCatalogue(projectRoot)?.harnesses ?? {};
+  for (const [id, keys] of byHarness) {
+    const without = (entry: any) => (entry?.changes ? { ...entry, changes: { ...entry.changes, pending: (entry.changes.pending ?? []).filter((key: string) => !keys.has(key)) } } : entry);
+    updates[id] = without(current[id] ?? entries[id]);
+    entries[id].changes = without(entries[id]).changes;
+  }
+  try { mergeCatalogueEntries(updates, projectRoot); return true; } catch { return false; }
 }
 
 /** Each worker's login answer by id, read from the `harness-login` store (172 IC-001; starts no process). The JSON key
@@ -242,6 +272,8 @@ function handleList({ json, projectRoot, env, syncOptions = {} }: any): number {
     console.log(`  ${'HARNESS'.padEnd(14)} ${'MODEL'.padEnd(28)} ${head} ${'LOGIN'.padEnd(12)} ${'STATUS'}`);
     for (const row of models) console.log(`  ${row.harness.padEnd(14)} ${row.model.padEnd(28)} ${columnsOf(row).map((cell, i) => cell.padEnd(COLUMN_WIDTHS[i])).join(' ')} ${row.loginState.padEnd(12)} ${row.status}`);
     console.log(NOT_LISTED_FOOTER);
+    const pending = Object.entries<any>(catalogue?.harnesses || {}).map(([id, h]) => [id, notYetEnabled(h, allowed, workerDescriptor(id, { registry: syncOptions.registry, env, projectRoot, view: syncOptions.view }))] as const).filter(([, keys]) => keys.length > 0);
+    if (pending.length > 0) console.log(`New models not yet enabled (${pending.map(([id, keys]) => `${id}: ${keys.join(', ')}`).join('; ')}): run \`${enableCommand()}\` to add them to models.enabled.`);
   } else {
     console.log('No observed models. Run `doflow models --action sync` to read each harness\'s own model list.');
   }
@@ -284,7 +316,7 @@ async function handleModelsCommand({
       let enabled: any = null;
       if (!json) {
         console.log(`Synced harness '${harness}': ${cellOf(logins, harness)}, mode: ${res.detectedMode}, billing: ${res.derivedBilling}, models: ${res.offeredModels.length}${listNote(res)}`);
-        for (const line of changeLines(res)) console.log(line);
+        for (const line of changeLines(res, enableNew ? [] : notYetEnabled(res, readAllowedModels({ env, projectRoot }) || [], workerDescriptor(harness, { registry: syncOptions.registry, env, projectRoot, view: syncOptions.view })))) console.log(line);
       }
       if (enableNew) enabled = enableNewAfterSync({ entries: { [harness]: res }, env, projectRoot, syncOptions, json });
       if (json) console.log(JSON.stringify({ ...res, loginState: stateOf(logins, harness), ...(enabled ? { enableNew: enabled } : {}) }, null, 2));
@@ -294,10 +326,11 @@ async function handleModelsCommand({
     const catalogue = await syncAllHarnesses({ ...syncOptions, projectRoot, env });
     const logins = loginById({ env, projectRoot, view: syncOptions.view });
     if (!json) {
+      const allowed = readAllowedModels({ env, projectRoot }) || [];
       console.log(`Synced ${Object.keys(catalogue.harnesses).length} harness(es) at ${catalogue.syncedAt}`);
       for (const [id, h] of Object.entries<any>(catalogue.harnesses)) {
         console.log(`  ${id.padEnd(14)} mode: ${h.detectedMode.padEnd(14)} billing: ${h.derivedBilling.padEnd(9)} models: ${h.offeredModels.length} login: ${cellOf(logins, id)}${listNote(h)}`);
-        for (const line of changeLines(h)) console.log(line);
+        for (const line of changeLines(h, enableNew ? [] : notYetEnabled(h, allowed, workerDescriptor(id, { registry: syncOptions.registry, env, projectRoot, view: syncOptions.view })))) console.log(line);
       }
     }
     // Only the harnesses this sync read: a catalogue entry of a worker no longer present keeps its old report.
