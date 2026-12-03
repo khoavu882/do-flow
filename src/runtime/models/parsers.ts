@@ -1,7 +1,7 @@
 'use strict';
 
 // The closed set of parsers for `worker.modelList.parse` (core/registry/harnesses.json): pure functions
-// from a harness CLI's listing output to `[{ id, displayName? }]`. A parse id outside this set is
+// from a harness CLI's listing output (or, for a `file` source, a JSON file's text) to `[{ id, displayName? }]`. A parse id outside this set is
 // refused by `parserFor`, and test/runtime/models/list-models.test.ts holds every registry `parse` to it.
 
 const { PROVIDER_RE, EFFORT_RE, LEVELS_MAX, COLUMN_TARGETS } = require('../../registry/model-parts.ts');
@@ -128,6 +128,30 @@ function splitProviders(models: ListedModel[], separator: string | undefined): L
   }));
 }
 
+const isPlain = (value: unknown): value is Record<string, any> => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** A file source (182): `text` is JSON; `path` (dotted own keys, as `worker.modelList.path`) leads to an array of objects, each
+ * giving `[idKey]` (a string) and optionally `[nameKey]`. With `filter` only the objects whose `[filter.key]` is exactly
+ * `filter.equals` are kept. Nothing else of an object is read. Throws an Error whose message says what shape was missing
+ * (never the file's content); `listHarnessModels` turns it into a failed listing. */
+function parseJsonArrayField(text: string, { path, idKey, nameKey, filter }: { path: string; idKey: string; nameKey?: string; filter?: { key: string; equals: string } }): ListedModel[] {
+  let node: unknown;
+  try { node = JSON.parse(text); } catch { throw new Error('is not valid JSON'); }
+  for (const key of path.split('.')) {
+    if (!isPlain(node) || !Object.hasOwn(node, key)) throw new Error(`has no '${path}' field`);
+    node = node[key];
+  }
+  if (!Array.isArray(node)) throw new Error(`'${path}' is not an array`);
+  const found: ListedModel[] = [];
+  for (const item of node) {
+    if (!isPlain(item) || typeof item[idKey] !== 'string' || item[idKey] === '') continue;
+    if (filter && !(Object.hasOwn(item, filter.key) && item[filter.key] === filter.equals)) continue;
+    const name = nameKey && typeof item[nameKey] === 'string' ? cleanName(item[nameKey]) : '';
+    found.push(name ? { id: item[idKey], displayName: name } : { id: item[idKey] });
+  }
+  return unique(found);
+}
+
 /** The parser for a `worker.modelList` entry (its `parse`, `columns`, `providerInId`), or null when the parse id is not in
  * the closed set. `separator` is `worker.provider.separator`, used by `providerInId`. The parser takes the listing text and
  * an optional tally that it adds its faults to. */
@@ -137,9 +161,13 @@ function parserFor(recipe: any, separator?: string): ListParser | null {
   let base: ListParser;
   if (parse === 'lines') base = parseLines;
   else if (parse === 'tsv-first-column') base = parseTsvFirstColumn;
-  else if (column) base = (text, tally) => parseTableColumn(text, column[1], recipe.columns ?? {}, tally);
+  else if (parse === 'json-array-field') {
+    if (typeof recipe.path !== 'string' || typeof recipe.idKey !== 'string') return null;
+    const { path, idKey, nameKey, filter } = recipe;
+    base = (text) => parseJsonArrayField(text, { path, idKey, nameKey, filter });
+  } else if (column) base = (text, tally) => parseTableColumn(text, column[1], recipe.columns ?? {}, tally);
   else return null;
   return recipe.providerInId === true ? (text, tally) => splitProviders(base(text, tally), separator) : base;
 }
 
-module.exports = { cleanName, parseLines, parseTsvFirstColumn, parseTableColumn, parserFor };
+module.exports = { cleanName, parseLines, parseTsvFirstColumn, parseTableColumn, parseJsonArrayField, parserFor };

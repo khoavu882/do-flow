@@ -101,7 +101,7 @@ test('a package worker declaring modelList and a model flag is synced, listed, b
   assert.equal(entry.harnessId, 'acme.mycli');
   assert.equal(entry.installed, true);
   assert.deepEqual(entry.offeredModels.map((m: any) => m.id), ['mine/small', 'mine/large']);
-  assert.deepEqual(entry.modelList, { status: 'listed' });
+  assert.deepEqual(entry.modelList, { status: 'listed', source: 'command' });
 
   const bound = await run({ ...common, action: 'bind', harness: 'acme.mycli', tier: 'frontier', model: 'mine/large', json: true });
   assert.equal(bound.code, 0, bound.err);
