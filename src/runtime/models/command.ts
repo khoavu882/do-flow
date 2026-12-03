@@ -81,24 +81,24 @@ function enableNewAfterSync({ entries, env, projectRoot, syncOptions, json }: an
     return { requested: true, added: [], present: [], refused: result.reason, wanted: result.wanted, ...(result.command ? { command: result.command } : {}) };
   }
   // Every pending model is in models.enabled now (added or already there), so none stays pending.
-  const cleared = clearPending(found, entries, projectRoot);
+  const cleared = clearPending(found, entries, projectRoot, { ...syncOptions, env });
   if (result.added.length > 0) say(`--enable-new: added to models.enabled (user layer, ${result.file}): ${result.added.join(', ')}`);
   else say(`--enable-new: models.enabled already holds ${result.present.join(', ')}; nothing added.`);
   return { requested: true, added: result.added, present: result.present, file: result.file, ...(cleared ? {} : { pendingKept: true }) };
 }
 
 /** Removes the enabled models' keys from `changes.pending` of each harness's entry, in the catalogue (the entry as it is now) and in `entries`. Returns false when the catalogue could not be written. */
-function clearPending(found: any[], entries: Record<string, any>, projectRoot: string): boolean {
+function clearPending(found: any[], entries: Record<string, any>, projectRoot: string, options: any = {}): boolean {
   const byHarness = new Map<string, Set<string>>();
   for (const m of found) byHarness.set(m.harness, (byHarness.get(m.harness) ?? new Set<string>()).add(m.key));
   const updates: Record<string, any> = {};
-  const current = readCatalogue(projectRoot)?.harnesses ?? {};
+  const current = readCatalogue(projectRoot, options)?.harnesses ?? {};
   for (const [id, keys] of byHarness) {
     const without = (entry: any) => (entry?.changes ? { ...entry, changes: { ...entry.changes, pending: (entry.changes.pending ?? []).filter((key: string) => !keys.has(key)) } } : entry);
     updates[id] = without(current[id] ?? entries[id]);
     entries[id].changes = without(entries[id]).changes;
   }
-  try { mergeCatalogueEntries(updates, projectRoot); return true; } catch { return false; }
+  try { mergeCatalogueEntries(updates, projectRoot, options); return true; } catch { return false; }
 }
 
 /** Each worker's login answer by id, read from the `harness-login` store (172 IC-001; starts no process). The JSON key
