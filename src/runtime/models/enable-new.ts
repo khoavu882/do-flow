@@ -62,7 +62,8 @@ function enableNewModels({ models, env = process.env, projectRoot = process.cwd(
       const added: string[] = [];
       for (const model of models) {
         const entry = entryFor(model);
-        // `added` is part of the list searched, so a repeated entry is found there and never added twice.
+        // An entry added earlier in this run (two harnesses can share a bare id) is neither added again nor reported as present.
+        if (added.includes(entry)) continue;
         if (enabledIn([...current, ...added], model.id, model.provider ?? null, model.worker)) { if (!present.includes(entry)) present.push(entry); }
         else added.push(entry);
       }

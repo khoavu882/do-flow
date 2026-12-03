@@ -10,6 +10,7 @@ const path = require('node:path');
 const { createScratch, childEnv } = require('../helper/scratch-env.ts');
 const { linkBin } = require('../helper/fake-harness-cli.ts');
 const { handleModelsCommand } = require('../../src/runtime/models/command.ts');
+const { enableNewModels } = require('../../src/runtime/models/enable-new.ts');
 const { readCatalogue } = require('../../src/runtime/models/catalogue.ts');
 
 const SKIP = { skip: process.platform === 'win32' && 'the fake CLIs are linked by symlink on POSIX' };
@@ -267,4 +268,15 @@ test('a refused write keeps the models pending, and they are enabled once the se
   await s.sync({ enableNew: true });
   assert.deepEqual(enabledOf(s), ['kept', 'p/fresh']);
   assert.deepEqual(readCatalogue(s.project).harnesses.opencode.changes.pending, []);
+});
+
+test('an id two harnesses share is added once and is not also reported as present', SKIP, () => {
+  const s = setup('doflow-enable-new-shared-');
+  const bare = { provider: { status: 'unsupported' } };
+  const result = enableNewModels({ models: [{ id: 'shared-id', worker: bare }, { id: 'shared-id', worker: bare }, { id: 'other-id', worker: bare }], env: s.env, projectRoot: s.project });
+  assert.equal(result.ok, true);
+  assert.deepEqual([result.added, result.present], [['shared-id', 'other-id'], []]);
+  assert.deepEqual(enabledOf(s), ['shared-id', 'other-id']);
+  const again = enableNewModels({ models: [{ id: 'shared-id', worker: bare }, { id: 'shared-id', worker: bare }], env: s.env, projectRoot: s.project });
+  assert.deepEqual([again.added, again.present], [[], ['shared-id']], 'a second run finds it present, once');
 });
