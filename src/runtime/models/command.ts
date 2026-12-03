@@ -27,8 +27,17 @@ const SOURCE_NOTE: Record<string, string> = {
 function listNote(h: any): string {
   if (h.modelList?.status === 'failed') return ` [model list not refreshed: ${h.modelList.reason}${h.modelList.stale ? '; the last list is kept and stale' : ''}]`;
   if (h.modelList?.status === 'none-recorded') return ' [no model listing command is recorded; type the id when binding]';
-  const cut = [h.modelList?.dropped ? `${h.modelList.dropped} ids that are not usable model ids left out` : '', h.modelList?.capped ? `the list was cut at its first ${LIST_MAX_MODELS} ids` : ''].filter(Boolean);
+  const cut = [h.modelList?.source === 'file' ? 'read from a file the harness keeps' : '', h.modelList?.source === 'static' ? "the registry's fixed list, not read from the harness" : '', h.modelList?.dropped ? `${h.modelList.dropped} ids that are not usable model ids left out` : '', h.modelList?.capped ? `the list was cut at its first ${LIST_MAX_MODELS} ids` : ''].filter(Boolean);
   return cut.length ? ` [${cut.join('; ')}]` : '';
+}
+
+/** The lines under a sync line that say which models appeared or went since the previous sync (none for a first sync or a failed listing). */
+function changeLines(h: any): string[] {
+  const changes = h.changes;
+  return [
+    ...(changes?.new?.length ? [`    new since the last sync: ${changes.new.join(', ')}`] : []),
+    ...(changes?.removed?.length ? [`    no longer listed: ${changes.removed.join(', ')}`] : []),
+  ];
 }
 
 /** Each worker's login answer by id, read from the `harness-login` store (172 IC-001; starts no process). The JSON key
@@ -241,6 +250,7 @@ async function handleModelsCommand({
         console.log(JSON.stringify({ ...res, loginState: stateOf(logins, harness) }, null, 2));
       } else {
         console.log(`Synced harness '${harness}': ${cellOf(logins, harness)}, mode: ${res.detectedMode}, billing: ${res.derivedBilling}, models: ${res.offeredModels.length}${listNote(res)}`);
+        for (const line of changeLines(res)) console.log(line);
       }
       return finishRuntime(0);
     }
@@ -254,6 +264,7 @@ async function handleModelsCommand({
       console.log(`Synced ${Object.keys(catalogue.harnesses).length} harness(es) at ${catalogue.syncedAt}`);
       for (const [id, h] of Object.entries<any>(catalogue.harnesses)) {
         console.log(`  ${id.padEnd(14)} mode: ${h.detectedMode.padEnd(14)} billing: ${h.derivedBilling.padEnd(9)} models: ${h.offeredModels.length} login: ${cellOf(logins, id)}${listNote(h)}`);
+        for (const line of changeLines(h)) console.log(line);
       }
     }
     return finishRuntime(0);

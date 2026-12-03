@@ -323,3 +323,29 @@ test('workerPoolDoctorView and handleDoctorCommand report worker pool diagnostic
     console.log = originalLog;
   }
 });
+
+test('182 sync prints the models that are new or no longer listed under the harness line, and --json carries them', { skip: process.platform === 'win32' && 'the fake CLI is linked by symlink on POSIX' }, async (t: any) => {
+  const { createScratch, childEnv } = require('../helper/scratch-env.ts');
+  const { linkBin } = require('../helper/fake-harness-cli.ts');
+  const scratch = createScratch('doflow-models-changes-');
+  const env = childEnv(scratch, { PATH: linkBin(path.join(scratch.dir, 'bin'), ['opencode']) });
+  const project = path.join(scratch.dir, 'project');
+  fs.mkdirSync(project, { recursive: true });
+  const run = async (listing: string, json = false) => {
+    let out = '';
+    const original = console.log;
+    console.log = (msg: string) => { out += `${msg}\n`; };
+    try {
+      const code = await handleModelsCommand({ action: 'sync', actionGiven: true, harness: 'opencode', json, projectRoot: project, env, syncOptions: { listExecImpl: async () => listing } });
+      assert.equal(code, 0);
+    } finally { console.log = original; }
+    return out;
+  };
+  const first = await run('p/old\np/stays\n');
+  assert.doesNotMatch(first, /new since the last sync|no longer listed/);
+  const second = await run('p/stays\np/fresh\n');
+  assert.match(second, /Synced harness 'opencode'.*models: 2\n/);
+  assert.match(second, /\n    new since the last sync: p\/fresh\n    no longer listed: p\/old\n/);
+  const third = JSON.parse(await run('p/stays\np/fresh\np/more\n', true));
+  assert.deepEqual([third.changes.new, third.changes.removed, third.modelList.source], [['p/more'], [], 'command']);
+});

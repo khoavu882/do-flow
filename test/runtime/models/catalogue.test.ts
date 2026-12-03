@@ -14,6 +14,8 @@ const {
   syncAllHarnesses,
   getProjectCataloguePath,
   getUserCataloguePath,
+  diffOffered,
+  modelKey,
 } = require('../../../src/runtime/models/catalogue.ts');
 import type { ObservedCatalogue } from '../../../src/runtime/models/catalogue.ts';
 
@@ -219,4 +221,61 @@ test('172 B-05: sync with the binary not on PATH records unknown not-installed, 
   } finally {
     fs.rmSync(tmpProject, { recursive: true, force: true });
   }
+});
+
+// ---- 182: what a sync found new or gone since the previous one --------------------------------------------------
+
+const entryOf = (ids: string[], modelList: any = { status: 'listed' }) => ({ offeredModels: ids.map((id) => (id.includes(':') ? { provider: id.split(':')[0], id: id.split(':')[1] } : { id })), modelList });
+
+test('182 diffOffered reports the keys gained and lost, by provider and id, in listing order', () => {
+  const previous: any = entryOf(['a', 'b', 'p:x', 'p:y']);
+  assert.deepEqual(diffOffered(previous, entryOf(['a', 'c', 'p:x', 'q:x', 'd'])), { new: ['c', 'q/x', 'd'], removed: ['b', 'p/y'] });
+  assert.deepEqual(diffOffered(previous, entryOf(['a', 'b', 'p:x', 'p:y'])), { new: [], removed: [] });
+  assert.equal(modelKey({ id: 'x', provider: 'p' }), 'p/x');
+  assert.equal(modelKey({ id: 'x' }), 'x');
+});
+
+test('182 diffOffered reports nothing on a first sync, without a baseline list, or for a listing that did not refresh', () => {
+  const next = entryOf(['a', 'b']);
+  assert.deepEqual(diffOffered(null, next), { new: [], removed: [] });
+  assert.deepEqual(diffOffered(undefined, next), { new: [], removed: [] });
+  assert.deepEqual(diffOffered(entryOf([], { status: 'none-recorded' }) as any, next), { new: [], removed: [] });
+  assert.deepEqual(diffOffered(entryOf([], { status: 'failed', reason: 'offline' }) as any, next), { new: [], removed: [] });
+  assert.deepEqual(diffOffered(entryOf(['a'], { status: 'none-recorded' }) as any, next), { new: [], removed: [] });
+  assert.deepEqual(diffOffered({} as any, next), { new: [], removed: [] });
+  const previous: any = entryOf(['a', 'z']);
+  assert.deepEqual(diffOffered(previous, entryOf(['a'], { status: 'failed', reason: 'offline', stale: true })), { new: [], removed: [] });
+  assert.deepEqual(diffOffered(previous, entryOf(['a'], { status: 'listed', stale: true })), { new: [], removed: [] });
+  assert.deepEqual(diffOffered(previous, entryOf([], { status: 'none-recorded' })), { new: [], removed: [] });
+  assert.deepEqual(diffOffered(entryOf(['a', 'z'], { status: 'failed', reason: 'offline', stale: true }) as any, entryOf(['a', 'n'])), { new: ['n'], removed: ['z'] }, 'a kept stale list is still the baseline');
+});
+
+test('182 AC-003 the first sync of a harness reports no new model; a second where one id came and one went reports both; a failed third reports none', { skip: process.platform === 'win32' && 'the fake CLI is linked by symlink on POSIX' }, async () => {
+  const { createScratch, childEnv } = require('../../helper/scratch-env.ts');
+  const { linkBin } = require('../../helper/fake-harness-cli.ts');
+  const scratch = createScratch('doflow-catalogue-changes-');
+  const env = childEnv(scratch, { PATH: linkBin(path.join(scratch.dir, 'bin'), ['opencode']) });
+  const project = createTempDir('changes-proj');
+  const listing = (out: string | Error) => (_bin: string, args: string[], _opts: any, cb: any) => {
+    if (args[0] !== 'models') cb(null, '1.2.3', '');
+    else if (out instanceof Error) cb(out, '', '');
+    else cb(null, out, '');
+  };
+  const sync = (out: string | Error) => syncAllHarnesses({ projectRoot: project, homeDir: scratch.home, env, execFileImpl: listing(out) });
+
+  const first = await sync('p/old\np/stays\n');
+  assert.deepEqual([first.harnesses.opencode.changes.new, first.harnesses.opencode.changes.removed], [[], []]);
+  assert.equal(first.harnesses.opencode.changes.at, first.harnesses.opencode.lastSyncedAt);
+
+  const second = await sync('p/stays\np/fresh\n');
+  assert.deepEqual([second.harnesses.opencode.changes.new, second.harnesses.opencode.changes.removed], [['p/fresh'], ['p/old']]);
+  assert.deepEqual(readCatalogue(project).harnesses.opencode.changes.new, ['p/fresh'], 'the report is stored on the catalogue entry');
+
+  const third = await sync(new Error('offline'));
+  assert.equal(third.harnesses.opencode.modelList.status, 'failed');
+  assert.equal(third.harnesses.opencode.changes, undefined);
+  assert.deepEqual(third.harnesses.opencode.offeredModels.map((m: any) => m.id), ['stays', 'fresh']);
+
+  const fourth = await sync('p/stays\np/fresh\n');
+  assert.deepEqual([fourth.harnesses.opencode.changes.new, fourth.harnesses.opencode.changes.removed], [[], []]);
 });
