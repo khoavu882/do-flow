@@ -102,6 +102,15 @@ test('matchListed matches a bare id, an id under a named provider, and a prefixe
   assert.deepEqual(matchListed([{ id: 'openai/gpt-x' }], choice('openai/gpt-x'), piWorker()), [{ id: 'openai/gpt-x' }]);
 });
 
+test('modelCheck: an id a static list does not name is unchecked, never not-listed; a command or file list still says not-listed', () => {
+  const w = piWorker();
+  const from = (source: string | undefined, status = 'listed') => ({ offeredModels: [{ id: 'opus' }], modelList: { status, ...(source ? { source } : {}) } });
+  assert.equal(modelCheck(from('static'), choice('claude-haiku-4-5'), w), 'unchecked');
+  assert.equal(modelCheck(from('static', 'failed'), choice('claude-haiku-4-5'), w), 'unchecked', 'a kept stale static list is still a hint');
+  assert.equal(modelCheck(from('static'), choice('opus'), w), 'listed');
+  for (const source of ['command', 'file', undefined]) assert.equal(modelCheck(from(source), choice('claude-haiku-4-5'), w), 'not-listed', String(source));
+});
+
 test('modelCheck covers every row of design 6.3', () => {
   const w = piWorker();
   assert.equal(modelCheck(entryOf([GPT_OPENAI]), choice('gpt-x'), w), 'listed');

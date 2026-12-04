@@ -27,6 +27,9 @@ export interface OfferedModel {
  * `stale` is true when `offeredModels` is then the previous list kept). */
 export interface ModelListState {
   status: 'listed' | 'none-recorded' | 'failed';
+  /** Where the list came from: the harness's CLI (`command`), a file it keeps (`file`) or the registry's own fixed list (`static`). A failed
+   * entry carries the source of the stale list it keeps. */
+  source?: 'command' | 'file' | 'static';
   reason?: string;
   stale?: boolean;
   /** Ids in the harness's output that were not usable model ids and were left out. */
@@ -44,6 +47,18 @@ export interface HarnessQuota {
   message?: string;
 }
 
+/** What a sync found different from the previous one (182): the keys (`provider/id`, or the bare id when the model has no
+ * provider; see `modelKey`) now offered that were not, and offered before that no longer are. `at` is the sync's time.
+ * `pending` (same keys) is every model reported new that is still offered and that `--enable-new` has not yet enabled: it
+ * carries forward from sync to sync, so a later sync that finds nothing new still leaves them pending. An entry written before
+ * this field has none (read as empty). */
+export interface ModelChanges {
+  new: string[];
+  removed: string[];
+  at: string;
+  pending?: string[];
+}
+
 export interface SyncHarnessResult {
   harnessId: string;
   binary: string;
@@ -53,6 +68,8 @@ export interface SyncHarnessResult {
   derivedBilling: DerivedBilling;
   offeredModels: Array<OfferedModel>;
   modelList?: ModelListState;
+  /** Set by a sync that listed the models: empty on a harness's first sync, which has nothing to compare with. A failed listing carries it only to keep `pending`. */
+  changes?: ModelChanges;
   quota?: HarnessQuota;
   lastSyncedAt: string;
 }
@@ -241,16 +258,48 @@ type SyncOptions = {
   view?: any;
 };
 
-/** Fills `offeredModels` from the harness's own listing command. A failed listing keeps the previous list, marked stale. */
+/** The key one offered model is compared and reported by: `provider/id`, or the bare id when the listing gave no provider. */
+const modelKey = (model: OfferedModel): string => (model.provider ? `${model.provider}/${model.id}` : model.id);
+
+/**
+ * The models `next` offers that `previous` did not (`new`) and the other way round (`removed`), by `modelKey`, in listing order.
+ * Nothing is reported without a baseline and a fresh list: `previous` null, a `previous` that held no list (never synced, or
+ * `none-recorded`, or a failed first listing), or a `next` that is not a fresh `listed` result (a failed listing keeps the
+ * previous list stale, so it differs from nothing).
+ */
+function diffOffered(previous: ObservedHarness | null | undefined, next: { offeredModels: OfferedModel[]; modelList?: ModelListState }): { new: string[]; removed: string[] } {
+  const none = { new: [], removed: [] };
+  const before = Array.isArray(previous?.offeredModels) ? previous.offeredModels : [];
+  if (before.length === 0 || previous?.modelList?.status === 'none-recorded') return none;
+  if (next.modelList?.status !== 'listed' || next.modelList.stale) return none;
+  const was = new Set(before.map(modelKey));
+  const is = new Set(next.offeredModels.map(modelKey));
+  return { new: [...is].filter((key) => !was.has(key)), removed: [...was].filter((key) => !is.has(key)) };
+}
+
+/** The keys the previous entry left pending (a list of strings, else none). */
+const pendingOf = (entry: ObservedHarness | null | undefined): string[] => (Array.isArray(entry?.changes?.pending) ? entry.changes.pending.filter((key: unknown) => typeof key === 'string') : []);
+
+/** Fills `offeredModels` from the harness's own listing (command, file or the registry's fixed list). A failed listing keeps the previous list, marked stale. */
 async function withListing(result: SyncHarnessResult, options: SyncOptions, run: { binaryPath: string | null; env: any; cwd: string }): Promise<SyncHarnessResult> {
   const { listHarnessModels } = require('./list-models.ts');
   const execImpl = options.listExecImpl ?? (options.execFileImpl ? listExecFrom(options.execFileImpl) : undefined);
-  const listing = await listHarnessModels({ descriptor: workerDescriptor(result.harnessId, options), execImpl, ...run });
-  if (listing.status === 'listed') return { ...result, offeredModels: listing.models, modelList: { status: 'listed', ...(listing.dropped ? { dropped: listing.dropped } : {}), ...(listing.capped ? { capped: true } : {}), ...(listing.columns ? { columns: listing.columns } : {}), ...(listing.columnFaults ? { columnFaults: listing.columnFaults } : {}) } };
+  const listing = await listHarnessModels({ descriptor: workerDescriptor(result.harnessId, options), execImpl, ...run, ...(options.homeDir ? { homeDir: options.homeDir } : {}) });
+  if (listing.status === 'listed') {
+    const listed: SyncHarnessResult = { ...result, offeredModels: listing.models, modelList: { status: 'listed', source: listing.source, ...(listing.dropped ? { dropped: listing.dropped } : {}), ...(listing.capped ? { capped: true } : {}), ...(listing.columns ? { columns: listing.columns } : {}), ...(listing.columnFaults ? { columnFaults: listing.columnFaults } : {}) } };
+    const diff = diffOffered(options.previous, listed);
+    // Pending: what was pending and is still offered, then what this sync found new (a model is pending until enabled or no longer offered).
+    const offered = new Set(listing.models.map(modelKey));
+    const pending = [...new Set([...pendingOf(options.previous).filter((key) => offered.has(key)), ...diff.new])];
+    return { ...listed, changes: { ...diff, at: result.lastSyncedAt, pending } };
+  }
   if (listing.status === 'none-recorded') return { ...result, offeredModels: [], modelList: { status: 'none-recorded', reason: listing.reason } };
   // A list from before this field existed came from the removed hard-coded table, so it is not kept.
   const kept = options.previous?.modelList && options.previous.modelList.status !== 'none-recorded' ? (options.previous.offeredModels ?? []) : [];
-  return { ...result, offeredModels: kept, modelList: { status: 'failed', reason: listing.reason, ...(kept.length ? { stale: true } : {}) } };
+  const keptSource = kept.length ? options.previous?.modelList?.source : undefined;
+  // A failed listing reports nothing new, and leaves what was pending as it was.
+  const held = kept.length ? pendingOf(options.previous) : [];
+  return { ...result, offeredModels: kept, ...(held.length ? { changes: { new: [], removed: [], at: result.lastSyncedAt, pending: held } } : {}), modelList: { status: 'failed', ...(keptSource ? { source: keptSource } : {}), reason: listing.reason, ...(kept.length ? { stale: true } : {}) } };
 }
 
 const VERSION_MS = 3000;
@@ -332,6 +381,8 @@ module.exports = {
   readCatalogue,
   writeCatalogue,
   mergeCatalogueEntries,
+  diffOffered,
+  modelKey,
   syncHarness,
   syncAllHarnesses,
   workerDescriptor,

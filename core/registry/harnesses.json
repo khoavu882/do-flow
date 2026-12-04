@@ -487,8 +487,16 @@
           ]
         },
         "modelList": {
-          "status": "none-recorded",
-          "reason": "`claude --help` lists no command that prints the available models; type the id"
+          "status": "supported",
+          "static": [
+            { "id": "fable" },
+            { "id": "opus" },
+            { "id": "sonnet" }
+          ],
+          "verifiedOn": "2026-12-03",
+          "evidence": [
+            "Ran `claude --help` on 2026-12-03: \"--model <model> Model for the current session. Use an alias for the latest model (e.g. 'fable', 'opus', or 'sonnet') or a model's full name.\"; the help lists no command that prints the available models, so the three aliases it names are recorded here and no other (`haiku` is not named by that help)"
+          ]
         },
         "modelChecks": []
       },
@@ -1329,8 +1337,18 @@
           "reason": "the config reference gives `model_reasoning_effort` (low, medium, high, xhigh, max or ultra, by model and client), but no recorded source states that a config override reaches `codex exec`; a live check is due; the effort is not sent"
         },
         "modelList": {
-          "status": "none-recorded",
-          "reason": "`codex --help` lists no command that prints the available models; type the id"
+          "status": "supported",
+          "file": "~/.codex/models_cache.json",
+          "parse": "json-array-field",
+          "path": "models",
+          "idKey": "slug",
+          "nameKey": "display_name",
+          "filter": { "key": "visibility", "equals": "list" },
+          "verifiedOn": "2026-12-03",
+          "evidence": [
+            "Read `~/.codex/models_cache.json` on 2026-12-03 (codex 0.173.0): a JSON object with keys fetched_at, etag, client_version, identity, models; `models` is an array of objects with `slug`, `display_name` and `visibility` ('list' or 'hide'); only `slug` and `display_name` of the entries with `visibility` 'list' are read",
+            "`codex --help` lists no command that prints the available models, and no documentation names this file: it is the CLI's own cache, so a missing or changed file gives a failed listing, not an error"
+          ]
         },
         "modelChecks": []
       },

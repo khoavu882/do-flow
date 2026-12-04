@@ -186,6 +186,32 @@ test('an id outside the harness list is refused with the three closest ids unles
   assert.deepEqual(s.bindings(), { opencode: { frontier: 'anthropic/claude-opuss', light: 'anthropic/claude-haiku' } });
 });
 
+test('a fixed (static) list never refuses an id: claude takes full model names, and a command list still refuses an unlisted id', { skip: process.platform === 'win32' && 'the fake CLI is a shell script' }, async (t: any) => {
+  const s = setup(t);
+  fs.writeFileSync(path.join(s.bin, 'claude'), '#!/bin/sh\necho "claude 1.0.0"\n', { mode: 0o755 });
+  const synced = await run({ action: 'sync', harness: 'claude', projectRoot: s.project, env: s.env, json: true, syncOptions: { listExecImpl: async () => { throw new Error('a static list starts no command'); } } });
+  const entry = JSON.parse(synced.out);
+  assert.equal(entry.modelList.source, 'static', synced.out);
+  assert.ok(entry.offeredModels.length > 0 && !entry.offeredModels.some((m: any) => m.id === 'haiku'));
+
+  const alias = await bind(s, { harness: 'claude', tier: 'light', model: 'haiku', json: true });
+  assert.equal(alias.code, 0, alias.err);
+  assert.equal(JSON.parse(alias.out).checked, 'unchecked');
+  const full = await bind(s, { harness: 'claude', tier: 'standard', model: 'claude-haiku-4-5' });
+  assert.equal(full.code, 0, full.err);
+  assert.match(full.out, /Bound claude standard = claude-haiku-4-5 \[model unchecked\]/);
+  const named = await bind(s, { harness: 'claude', tier: 'frontier', model: entry.offeredModels[0].id, json: true });
+  assert.equal(JSON.parse(named.out).checked, 'listed', 'an id the fixed list names is still listed');
+  assert.deepEqual(s.bindings().claude, { light: 'haiku', standard: 'claude-haiku-4-5', frontier: entry.offeredModels[0].id });
+  const shown = JSON.parse((await run({ action: 'list', projectRoot: s.project, env: s.env, json: true })).out).harnesses.find((h: any) => h.harness === 'claude');
+  assert.equal(shown.light.check.model, 'unchecked');
+
+  s.catalogue('opencode', ['anthropic/claude-opus', 'anthropic/claude-sonnet']);
+  const refused = await bind(s, { harness: 'opencode', tier: 'light', model: 'anthropic/claude-haiku' });
+  assert.equal(refused.code, 1, 'a list read from the harness is exhaustive');
+  assert.match(refused.err, /not in opencode's model list/);
+});
+
 test('closestIds ranks by edit distance, case-insensitively', () => {
   assert.deepEqual(closestIds('Opus', ['sonnet', 'opus-4', 'haiku', 'opus'], 2), ['opus', 'opus-4']);
 });

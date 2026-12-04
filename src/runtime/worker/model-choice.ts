@@ -140,13 +140,14 @@ function matchListed(entries: any[], choice: ModelChoice, worker: any): any[] {
 /**
  * IC-003 model check of a choice against one catalogue entry (`{offeredModels, modelList}`, or null): `unchecked` with no
  * list, `not-listed` when none matches, `several-providers` when matches under two or more providers and the choice names
- * none, else `listed`.
+ * none, else `listed`. A `static` list (182: the registry's fixed aliases, not read from the harness) is a hint, not the whole
+ * set the harness accepts, so an id it does not name is `unchecked`, never `not-listed`.
  */
 function modelCheck(entry: any, choice: ModelChoice, worker: any): Check {
   const list = listedOf(entry);
   if (list === null) return 'unchecked';
   const matches = matchListed(list, choice, worker);
-  if (matches.length === 0) return 'not-listed';
+  if (matches.length === 0) return entry?.modelList?.source === 'static' ? 'unchecked' : 'not-listed';
   if (choice.provider === null && new Set(matches.map((m: any) => m.provider ?? null)).size > 1) return 'several-providers';
   return 'listed';
 }

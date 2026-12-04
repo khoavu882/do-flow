@@ -56,6 +56,8 @@ function workerValidator(id: string, worker: any, context: any = {}): string[] {
   const location = context.packageId ? `package '${context.packageId}' worker '${id}'` : `worker '${id}'`;
   const { validateWorker } = require('../../registry/index.ts');
   validateWorker(worker, location, errors);
+  const fileFault = require('../../registry/model-parts.ts').packageModelListFault(worker);
+  if (fileFault) errors.push(`${location} worker 'modelList': ${fileFault}`);
   const { PARSERS } = require('../worker/parsers.ts');
   if (worker && typeof worker === 'object' && worker.structuredOutput && typeof worker.structuredOutput === 'object') {
     const so = worker.structuredOutput;

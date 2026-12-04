@@ -67,6 +67,79 @@ function validateModelListColumns(entry: any, fail: Fail): void {
   }
 }
 
+// 182: the `file` and `static` sources of `worker.modelList`. Pure, like the rest of this file: the home directory and the
+// file itself are met only at run time (src/runtime/models/list-models.ts), which refuses a path whose realpath leaves home.
+/** A file source's path: `~/` then plain segments (no `.`, `..`, empty segment, backslash, space or control character). */
+const MODEL_LIST_FILE_RE = /^~\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/;
+const MODEL_LIST_FILE_MAX = 200;
+/** A key in the JSON a file source reads: a plain name, never a prototype name. */
+const JSON_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const JSON_KEY_FORBIDDEN = Object.freeze(['__proto__', 'constructor', 'prototype']);
+const JSON_PATH_MAX_SEGMENTS = 4;
+const FILTER_VALUE_MAX = 64;
+/** The one parse id of a file source. */
+const FILE_PARSE = 'json-array-field';
+const STATIC_MAX = 50;
+const STATIC_NAME_MAX = 120;
+/** The same id rule as the settings `model-id` type (src/runtime/settings/files.ts), without whitespace: a listed id is one token. */
+const STATIC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@()[\]#+-]{0,119}$/;
+const CONTROLS_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
+const jsonKeyProblem = (name: string, value: any): string | null => (typeof value !== 'string' || !JSON_KEY_RE.test(value) || JSON_KEY_FORBIDDEN.includes(value)
+  ? `${name} must be a plain key name matching ${JSON_KEY_RE}` : null);
+
+/** `modelList.file` and the fields that say how to read it. */
+function validateModelListFile(entry: any, fail: Fail): void {
+  const file = entry.file;
+  if (typeof file !== 'string' || file === '') fail('modelList', 'file must be a path beginning ~/');
+  else if (file.startsWith('/') || /^[A-Za-z]:/.test(file) || file.includes('\\')) fail('modelList', 'file must begin ~/ and be under the home directory, not an absolute path');
+  else if (!file.startsWith('~/')) fail('modelList', 'file must begin ~/');
+  else if (file.slice(2).split('/').some((segment: string) => segment === '..')) fail('modelList', "file must not contain a '..' segment");
+  else if (file.length > MODEL_LIST_FILE_MAX || !MODEL_LIST_FILE_RE.test(file)) {
+    fail('modelList', `file must be ~/ then plain path segments of letters, digits, . _ - (at most ${MODEL_LIST_FILE_MAX} characters, no '.' or empty segment)`);
+  } else if (file.slice(2).split('/').some((segment: string) => segment === '.')) fail('modelList', "file must not contain a '.' segment");
+  if (entry.parse !== FILE_PARSE) fail('modelList', `a file source requires parse ${FILE_PARSE}`);
+  const path = entry.path;
+  const segments = typeof path === 'string' ? path.split('.') : [];
+  if (typeof path !== 'string' || segments.length > JSON_PATH_MAX_SEGMENTS || segments.some((segment: string) => jsonKeyProblem('path', segment))) {
+    fail('modelList', `path must be 1 to ${JSON_PATH_MAX_SEGMENTS} plain key names joined by '.'`);
+  }
+  const idProblem = jsonKeyProblem('idKey', entry.idKey);
+  if (idProblem) fail('modelList', idProblem);
+  if (Object.hasOwn(entry, 'nameKey')) {
+    const nameProblem = jsonKeyProblem('nameKey', entry.nameKey);
+    if (nameProblem) fail('modelList', nameProblem);
+  }
+  if (Object.hasOwn(entry, 'filter')) {
+    const filter = entry.filter;
+    if (!isObject(filter) || Object.keys(filter).sort().join() !== 'equals,key') fail('modelList', 'filter must be {key, equals}');
+    else {
+      const keyProblem = jsonKeyProblem('filter.key', filter.key);
+      if (keyProblem) fail('modelList', keyProblem);
+      if (typeof filter.equals !== 'string' || filter.equals === '' || filter.equals.length > FILTER_VALUE_MAX || CONTROLS_RE.test(filter.equals)) {
+        fail('modelList', `filter.equals must be a string of 1 to ${FILTER_VALUE_MAX} characters with no control character`);
+      }
+    }
+  }
+}
+
+/** `modelList.static`: 1 to 50 distinct `{id, displayName?}` entries; each id is a model id the settings check accepts. */
+function validateModelListStatic(entry: any, fail: Fail): void {
+  const models = entry.static;
+  if (!Array.isArray(models) || models.length < 1 || models.length > STATIC_MAX) { fail('modelList', `static must be an array of 1 to ${STATIC_MAX} entries`); return; }
+  const seen = new Set<string>();
+  models.forEach((model: any, index: number) => {
+    const at = `static[${index}]`;
+    if (!isObject(model) || Object.keys(model).some((key) => key !== 'id' && key !== 'displayName')) { fail('modelList', `${at} must be {id, displayName?}`); return; }
+    if (typeof model.id !== 'string' || !STATIC_ID_RE.test(model.id)) fail('modelList', `${at}.id must be a model id (a letter or digit first, then letters, digits and . _ : / @ ( ) [ ] # + -, at most 120 characters, no space)`);
+    else if (seen.has(model.id)) fail('modelList', `${at}.id '${model.id}' is listed twice`);
+    else seen.add(model.id);
+    if (Object.hasOwn(model, 'displayName') && (typeof model.displayName !== 'string' || model.displayName.trim() === '' || model.displayName.length > STATIC_NAME_MAX || CONTROLS_RE.test(model.displayName))) {
+      fail('modelList', `${at}.displayName must be a string of 1 to ${STATIC_NAME_MAX} characters with no control character`);
+    }
+  });
+}
+
 function levelsProblem(levels: any): string | null {
   if (levels === 'per-model') return null;
   if (!Array.isArray(levels) || levels.length < 1 || levels.length > LEVELS_MAX
@@ -262,7 +335,15 @@ function levelOrderProblem(harnesses: any[]): string | null {
   return null;
 }
 
+/** A package worker may not read a file from the user's home: that is for a built-in harness, whose recipe ships reviewed with DoFlow.
+ * Returns the refusal, or null (a `static` or `argv` source, or no list). */
+const PACKAGE_FILE_SOURCE_FAULT = 'a package worker cannot use a file source (a built-in harness can)';
+function packageModelListFault(worker: any): string | null {
+  return isObject(worker?.modelList) && Object.hasOwn(worker.modelList, 'file') ? PACKAGE_FILE_SOURCE_FAULT : null;
+}
+
 module.exports = {
+  PACKAGE_FILE_SOURCE_FAULT, packageModelListFault,
   TRANSPORT_KINDS, SEPARATORS, PROVIDER_RE, EFFORT_RE, ENV_NAME_RE, COLUMN_TARGETS, LEVELS_MAX,
-  validateModelParts, validateModelListColumns, levelOrderProblem,
+  FILE_PARSE, validateModelParts, validateModelListColumns, validateModelListFile, validateModelListStatic, levelOrderProblem,
 };

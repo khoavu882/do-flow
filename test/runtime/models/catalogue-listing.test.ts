@@ -38,7 +38,7 @@ test('sync fills offeredModels from the listing command and marks the list as li
   const calls: string[][] = [];
   const res = await syncHarness('opencode', { execFileImpl: runner(LIST, calls), homeDir: home, env });
   assert.deepEqual(res.offeredModels, [{ id: 'claude-x', provider: 'anthropic' }, { id: 'gpt-y', provider: 'openai' }]);
-  assert.deepEqual(res.modelList, { status: 'listed' });
+  assert.deepEqual(res.modelList, { status: 'listed', source: 'command' });
   assert.ok(calls.some((c) => path.basename(c[0]) === 'opencode' && c.slice(1).join(' ') === 'models'), 'the listing ran the binary found on PATH');
 });
 
@@ -47,17 +47,17 @@ test('sync keeps only usable ids and records how many were left out and whether 
   const env = pathWith(['opencode', 'claude']);
   const dropped = await syncHarness('opencode', { execFileImpl: runner('--foo\nok/model\n-x\n'), homeDir: home, env });
   assert.deepEqual(dropped.offeredModels, [{ id: 'model', provider: 'ok' }]);
-  assert.deepEqual(dropped.modelList, { status: 'listed', dropped: 2 });
+  assert.deepEqual(dropped.modelList, { status: 'listed', source: 'command', dropped: 2 });
   const many = await syncHarness('opencode', { execFileImpl: runner(Array.from({ length: 1200 }, (_, i) => `p/m${i}`).join('\n')), homeDir: home, env });
   assert.equal(many.offeredModels.length, 500);
-  assert.deepEqual(many.modelList, { status: 'listed', capped: true });
+  assert.deepEqual(many.modelList, { status: 'listed', source: 'command', capped: true });
 });
 
 test('a harness with no listing command gets an empty list and a field saying why', async () => {
   const home = suiteTempDir('doflow-test-sync-home-');
-  const env = pathWith(['opencode', 'claude']);
+  const env = pathWith(['opencode', 'copilot']);
   const calls: string[][] = [];
-  const res = await syncHarness('claude', { execFileImpl: runner(LIST, calls), homeDir: home, env });
+  const res = await syncHarness('copilot', { execFileImpl: runner(LIST, calls), homeDir: home, env });
   assert.deepEqual(res.offeredModels, []);
   assert.equal(res.modelList.status, 'none-recorded');
   assert.match(res.modelList.reason, /\S/);
@@ -123,14 +123,14 @@ test('a list written before the listing path existed (no modelList field) is not
 test('syncAllHarnesses carries each harness previous list into its own listing', async () => {
   const project = suiteTempDir('doflow-test-sync-project-');
   const home = suiteTempDir('doflow-test-sync-home-');
-  const env = pathWith(['opencode', 'claude']);
+  const env = pathWith(['opencode', 'copilot']);
   const first = await syncAllHarnesses({ projectRoot: project, homeDir: home, env, execFileImpl: runner(LIST) });
   assert.deepEqual(first.harnesses.opencode.offeredModels.map((m: any) => m.id), ['claude-x', 'gpt-y']);
   const second = await syncAllHarnesses({ projectRoot: project, homeDir: home, env, execFileImpl: runner(new Error('offline')) });
   assert.equal(second.harnesses.opencode.modelList.stale, true);
   assert.deepEqual(second.harnesses.opencode.offeredModels.map((m: any) => m.id), ['claude-x', 'gpt-y']);
   assert.deepEqual(readCatalogue(project, { homeDir: home }).harnesses.opencode.modelList.status, 'failed');
-  assert.equal(second.harnesses.claude.modelList.status, 'none-recorded');
+  assert.equal(second.harnesses.copilot.modelList.status, 'none-recorded');
 });
 
 test('169 sync stores the listed columns per model and records which columns were read', async () => {
@@ -157,7 +157,31 @@ test('169 sync stores the listed columns per model and records which columns wer
   });
   const res = await syncHarness('pi', { env, registry, view, homeDir: home, projectRoot: suiteTempDir('doflow-test-sync-project-'), listExecImpl });
   assert.equal(res.installed, true);
-  assert.deepEqual(res.modelList, { status: 'listed', columns: ['provider', 'contextTokens', 'maxOutputTokens', 'reasoning', 'imageInput'] });
+  assert.deepEqual(res.modelList, { status: 'listed', source: 'command', columns: ['provider', 'contextTokens', 'maxOutputTokens', 'reasoning', 'imageInput'] });
   assert.equal(res.offeredModels.length, 10);
   assert.deepEqual(res.offeredModels.find((m: any) => m.provider === 'openai-codex' && m.id === 'gpt-6.1-terra'), { id: 'gpt-6.1-terra', provider: 'openai-codex', contextTokens: 500000, maxOutputTokens: 128000, reasoning: true, imageInput: true });
+});
+
+test('182 a file source and a static list fill offeredModels tagged with their source; a broken file keeps the previous list, stale', async () => {
+  const env = pathWith(['codex', 'claude']);
+  const file = path.join(env.HOME, '.codex', 'models_cache.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ etag: 'x', models: [{ slug: 'm-one', display_name: 'One', visibility: 'list' }, { slug: 'm-hidden', visibility: 'hide' }] }));
+  const calls: string[][] = [];
+  const first = await syncHarness('codex', { execFileImpl: runner(new Error('the listing command must not run'), calls), env });
+  assert.deepEqual(first.offeredModels, [{ id: 'm-one', displayName: 'One' }]);
+  assert.deepEqual(first.modelList, { status: 'listed', source: 'file' });
+  assert.equal(calls.some((c) => c[1] === 'models'), false);
+
+  fs.writeFileSync(file, '{ truncated');
+  const second = await syncHarness('codex', { execFileImpl: runner(LIST), env, previous: first });
+  assert.deepEqual(second.offeredModels, first.offeredModels);
+  assert.equal(second.modelList.status, 'failed');
+  assert.equal(second.modelList.stale, true);
+  assert.equal(second.modelList.source, 'file');
+  assert.match(second.modelList.reason, /models_cache\.json: is not valid JSON/);
+
+  const fixed = await syncHarness('claude', { execFileImpl: runner(LIST), env });
+  assert.deepEqual(fixed.offeredModels.map((m: any) => m.id), ['fable', 'opus', 'sonnet']);
+  assert.deepEqual(fixed.modelList, { status: 'listed', source: 'static' });
 });

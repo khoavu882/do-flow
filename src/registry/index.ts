@@ -750,7 +750,7 @@ const { validateLoginProbe } = require('./login-recipe.ts');
 // 170 design §4.2: the control-channel grammar's own checks (C0-C7), argv widening and secret checks included.
 const { validateControlChannel } = require('./control-channel.ts');
 // 169 design §4.4: the provider, effort and listing-column grammar (rules 1 to 7).
-const { validateModelParts, validateModelListColumns, levelOrderProblem } = require('./model-parts.ts');
+const { validateModelParts, validateModelListColumns, validateModelListFile, validateModelListStatic, levelOrderProblem } = require('./model-parts.ts');
 // 178 design §3.1: the `sessionEffort` key (environment sources; since 180 IC-180-E2 also one `hook-state` source).
 const { validateSessionEffort } = require('./session-effort.ts');
 // 180 design §5 (IC-180-D0): the `attention` key, checked against the harness's contract hook events.
@@ -790,36 +790,56 @@ function workerProtectedPathsProblem(value: any): string | null {
 }
 
 /** `worker.modelList`: how DoFlow asks a harness's own CLI for the model ids it offers, or why it cannot.
- * `supported` carries `argv` (the arguments after the worker's binary) and `parse`, one of the closed set
- * in src/runtime/models/parsers.ts (`lines`, `tsv-first-column`, `table-column:<name>`); that the set
- * holds every `parse` here is checked by test/runtime/models/list-models.test.ts, so the registry does
- * not require a runtime module. `none-recorded` carries the reason no listing command is recorded.
- * 169 §4.3: a `supported` listing may also carry `columns` (a table's other columns, by target field) and
- * `providerInId` (each listed id is `<provider><separator><id>`); both are checked in model-parts.ts. */
+ * `supported` names exactly one source: `argv` (the arguments after the worker's binary, with `parse`, one of the closed
+ * set in src/runtime/models/parsers.ts: `lines`, `tsv-first-column`, `table-column:<name>`), `file` (a JSON file under the
+ * user's home, read by `json-array-field`; 182) or `static` (a fixed list of ids with its evidence; 182). That the set
+ * holds every `parse` here is checked by test/runtime/models/list-models.test.ts, so the registry does not require a
+ * runtime module. `none-recorded` carries the reason no listing is recorded.
+ * 169 §4.3: a command listing may also carry `columns` (a table's other columns, by target field) and `providerInId`
+ * (each listed id is `<provider><separator><id>`); both are checked in model-parts.ts, as are the `file` and `static` shapes. */
 const MODEL_LIST_PARSE = /^(?:lines|tsv-first-column|table-column:[a-z][a-z0-9-]*)$/;
+const MODEL_LIST_COMMON = ['status', 'evidence', 'verifiedOn'];
+const MODEL_LIST_SOURCE_FIELDS: Record<string, string[]> = {
+  command: ['argv', 'parse', 'columns', 'providerInId'],
+  file: ['file', 'parse', 'path', 'idKey', 'nameKey', 'filter'],
+  static: ['static'],
+};
 function validateModelList(entry: any, fail: (key: string, message: string) => void): void {
   if (!object(entry)) { fail('modelList', 'must be an object'); return; }
   const status = entry.status;
   if (status !== 'supported' && status !== 'none-recorded') { fail('modelList', 'status must be supported or none-recorded'); return; }
-  const allowed = status === 'supported' ? ['status', 'argv', 'parse', 'evidence', 'verifiedOn', 'columns', 'providerInId'] : ['status', 'reason'];
-  for (const field of Object.keys(entry)) if (!allowed.includes(field)) fail('modelList', `has unknown field '${field}' for status ${status}`);
+  const named = status === 'supported' ? ['argv', 'file', 'static'].filter((field) => Object.hasOwn(entry, field)) : [];
+  if (named.length > 1) { fail('modelList', `names more than one source (${named.join(', ')}); a recipe has exactly one of argv, file or static`); return; }
+  // A recipe that names none is read as a command, so its argv is the field reported missing.
+  const source = named[0] === 'file' ? 'file' : named[0] === 'static' ? 'static' : 'command';
+  const allowed = status === 'supported' ? [...MODEL_LIST_COMMON, ...MODEL_LIST_SOURCE_FIELDS[source]] : ['status', 'reason'];
+  for (const field of Object.keys(entry)) if (!allowed.includes(field)) fail('modelList', `has unknown field '${field}' for status ${status}${status === 'supported' && source !== 'command' ? ` with a ${source} source` : ''}`);
   if (status === 'none-recorded') {
     if (typeof entry.reason !== 'string' || !entry.reason.trim()) fail('modelList', 'none-recorded requires a reason');
     return;
   }
-  const problem = workerArgvProblem(entry.argv);
-  if (problem) fail('modelList', problem);
-  else if (entry.argv.length === 0) fail('modelList', 'argv must not be empty');
-  else if (entry.argv.some((item: string) => item.includes('{'))) fail('modelList', 'argv must not contain a placeholder');
-  if (typeof entry.parse !== 'string' || !MODEL_LIST_PARSE.test(entry.parse)) {
-    fail('modelList', 'parse must be lines, tsv-first-column or table-column:<name>');
+  if (source === 'file') validateModelListFile(entry, fail);
+  else if (source === 'static') validateModelListStatic(entry, fail);
+  else {
+    const problem = workerArgvProblem(entry.argv);
+    if (problem) fail('modelList', problem);
+    else if (entry.argv.length === 0) fail('modelList', 'argv must not be empty');
+    else if (entry.argv.some((item: string) => item.includes('{'))) fail('modelList', 'argv must not contain a placeholder');
+    if (typeof entry.parse !== 'string' || !MODEL_LIST_PARSE.test(entry.parse)) {
+      fail('modelList', 'parse must be lines, tsv-first-column or table-column:<name>');
+    }
+    validateModelListColumns(entry, fail);
   }
-  validateModelListColumns(entry, fail);
   if (Object.hasOwn(entry, 'evidence') && (!Array.isArray(entry.evidence) || entry.evidence.some((item: any) => typeof item !== 'string'))) {
     fail('modelList', 'evidence must be an array of strings');
   }
   if (Object.hasOwn(entry, 'verifiedOn') && (typeof entry.verifiedOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.verifiedOn))) {
     fail('modelList', 'verifiedOn must be an ISO date (YYYY-MM-DD)');
+  }
+  // A file or fixed list is a claim about another program: the date and the evidence it rests on are required.
+  if (source !== 'command') {
+    if (!Array.isArray(entry.evidence) || entry.evidence.length === 0) fail('modelList', `a ${source} source requires non-empty evidence`);
+    if (!Object.hasOwn(entry, 'verifiedOn')) fail('modelList', `a ${source} source requires verifiedOn`);
   }
 }
 

@@ -9,7 +9,8 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { tempDir } = require('../../helper/tmp.ts');
 const { parseLines, parseTsvFirstColumn, parseTableColumn, parserFor } = require('../../../src/runtime/models/parsers.ts');
-const { listHarnessModels } = require('../../../src/runtime/models/list-models.ts');
+const { listHarnessModels, FILE_MAX_BYTES } = require('../../../src/runtime/models/list-models.ts');
+const { makeFifo, unblockAfter } = require('../../helper/fifo.ts');
 const { loadRegistry } = require('../../../src/registry/index.ts');
 
 const REPO = path.resolve(__dirname, '../../..');
@@ -60,15 +61,17 @@ test('every registry modelList recipe names a parser in the closed set, and a co
   for (const entry of registry.harnesses) {
     const list = entry.worker.modelList;
     assert.ok(list, `${entry.id} declares modelList`);
-    if (list.status === 'supported') {
+    if (list.status === 'supported' && Object.hasOwn(list, 'argv')) {
       assert.ok(parserFor(list), `${entry.id} parse ${list.parse}`);
       assert.ok(list.argv.length > 0 && list.argv.every((item: string) => !item.includes('{')));
+    } else if (list.status === 'supported') {
+      assert.equal(Object.hasOwn(list, 'file') !== Object.hasOwn(list, 'static'), true, `${entry.id} names one of file and static`);
     } else {
       assert.equal(list.status, 'none-recorded');
       assert.ok(list.reason.length > 0);
     }
   }
-  assert.deepEqual(registry.harnesses.filter((h: any) => h.worker.modelList.status === 'supported').map((h: any) => h.id).sort(), ['antigravity', 'opencode', 'pi']);
+  assert.deepEqual(registry.harnesses.filter((h: any) => h.worker.modelList.status === 'supported').map((h: any) => h.id).sort(), ['antigravity', 'claude', 'codex', 'opencode', 'pi']);
 });
 
 test('listHarnessModels runs the recipe through the injected exec and parses its output', async () => {
@@ -84,7 +87,7 @@ test('listHarnessModels runs the recipe through the injected exec and parses its
 });
 
 test('a harness with no listing command is none-recorded and starts nothing', async () => {
-  for (const id of ['claude', 'codex', 'copilot', 'kiro']) {
+  for (const id of ['copilot', 'kiro']) {
     const out = await listHarnessModels({ descriptor: descriptorOf(id), binaryPath: BIN, execImpl: async () => { throw new Error('must not run'); } });
     assert.equal(out.status, 'none-recorded', id);
     assert.deepEqual(out.models, []);
@@ -294,4 +297,190 @@ test('169 listHarnessModels reports the columns it read and the faults, and keep
   const prefixed = await listHarnessModels({ descriptor: { cli: { binary: 'opencode' }, modelList: { status: 'supported', argv: ['models'], parse: 'lines', providerInId: true }, provider: { status: 'supported', via: 'id-prefix', separator: '/' } }, binaryPath: BIN, execImpl: async () => OPENCODE_CAPTURE });
   assert.equal(prefixed.models[0].provider, 'ollama');
   assert.equal(prefixed.models[0].id, 'gemma4:12b');
+});
+
+// ---- 182: a `file` source (a JSON file under the home directory) and a `static` list -------------------------------
+
+const NOT_COPIED = 'SENTINEL-MUST-NOT-BE-COPIED';
+/** A cache shaped like the one the shipped codex recipe reads, with two `list` and two `hide` models and fields nothing may keep. */
+const cacheOf = (models: any[] = [
+  { slug: 'model-alpha', display_name: 'Model Alpha', visibility: 'list', comp_hash: NOT_COPIED },
+  { slug: 'model-hidden-one', display_name: 'Hidden One', visibility: 'hide' },
+  { slug: 'model-beta', display_name: 'Model Beta', visibility: 'list' },
+  { slug: 'model-hidden-two', visibility: 'hide' },
+]) => JSON.stringify({ fetched_at: '2026-12-03T00:00:00Z', etag: NOT_COPIED, client_version: '0.0.0', identity: { token: NOT_COPIED }, models });
+const noRun = async () => { throw new Error('a file or static source must not start a process'); };
+
+/** A scratch home holding the codex-shaped cache at the shipped recipe's path; `text` null leaves the file absent. */
+function homeWith(t: any, text: string | null) {
+  const home = fs.realpathSync(tempDir(t, 'doflow-list-home-'));
+  const file = path.join(home, ...descriptorOf('codex').modelList.file.slice(2).split('/'));
+  if (text !== null) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); }
+  return { home, file, env: { HOME: home } };
+}
+const listCodex = (env: any, extra: any = {}) => listHarnessModels({ descriptor: descriptorOf('codex'), binaryPath: BIN, execImpl: noRun, env, ...extra });
+
+test('182 json-array-field reads the id and name of the objects the filter keeps, and nothing else', () => {
+  const recipe = descriptorOf('codex').modelList;
+  assert.deepEqual(parserFor(recipe)(cacheOf()), [{ id: 'model-alpha', displayName: 'Model Alpha' }, { id: 'model-beta', displayName: 'Model Beta' }]);
+  assert.doesNotMatch(JSON.stringify(parserFor(recipe)(cacheOf())), new RegExp(NOT_COPIED));
+  assert.deepEqual(parserFor({ ...recipe, filter: undefined })(cacheOf()).map((m: any) => m.id), ['model-alpha', 'model-hidden-one', 'model-beta', 'model-hidden-two']);
+  assert.deepEqual(parserFor({ ...recipe, nameKey: undefined })(cacheOf()), [{ id: 'model-alpha' }, { id: 'model-beta' }]);
+  const nested = { parse: 'json-array-field', path: 'a.b', idKey: 'id' };
+  assert.deepEqual(parserFor(nested)(JSON.stringify({ a: { b: [{ id: 'x' }, { id: 'x' }, { id: 7 }, { nope: 1 }, null, 'y', ['z']] } })), [{ id: 'x' }]);
+  assert.deepEqual(parserFor({ ...nested, filter: { key: 'v', equals: 'list' } })(JSON.stringify({ a: { b: [{ id: 'x', v: ['list'] }, { id: 'y', v: 'list' }] } })), [{ id: 'y' }]);
+  assert.equal(parserFor({ parse: 'json-array-field', idKey: 'id' }), null, 'a file recipe without a path has no parser');
+});
+
+test('182 json-array-field names the missing shape, never the content, and does not follow prototype keys', () => {
+  const parse = parserFor({ parse: 'json-array-field', path: 'models', idKey: 'slug' });
+  assert.throws(() => parse('{not json'), /^Error: is not valid JSON$/);
+  assert.throws(() => parse('[]'), /has no 'models' field/);
+  assert.throws(() => parse('"models"'), /has no 'models' field/);
+  assert.throws(() => parse(JSON.stringify({ models: { slug: 'x' } })), /'models' is not an array/);
+  assert.throws(() => parserFor({ parse: 'json-array-field', path: 'constructor', idKey: 'slug' })('{}'), /has no 'constructor' field/);
+  assert.throws(() => parserFor({ parse: 'json-array-field', path: 'models.length', idKey: 'slug' })(JSON.stringify({ models: [] })), /has no 'models\.length' field/);
+  assert.deepEqual(parse(JSON.stringify({ models: [{ slug: 'x', __proto__: { slug: 'y' } }] })), [{ id: 'x' }]);
+});
+
+test('182 AC-001 a cache with two list and two hide models offers exactly the two list models, through no process', async (t: any) => {
+  const { env } = homeWith(t, cacheOf());
+  const out = await listCodex(env);
+  assert.equal(out.status, 'listed');
+  assert.equal(out.source, 'file');
+  assert.deepEqual(out.models, [{ id: 'model-alpha', displayName: 'Model Alpha' }, { id: 'model-beta', displayName: 'Model Beta' }]);
+  assert.equal(out.dropped, 0);
+  assert.doesNotMatch(JSON.stringify(out), new RegExp(NOT_COPIED));
+});
+
+test('182 a file source is resolved against homeDir when given, and against the HOME of env otherwise', async (t: any) => {
+  const a = homeWith(t, cacheOf([{ slug: 'in-a', visibility: 'list' }]));
+  const b = homeWith(t, cacheOf([{ slug: 'in-b', visibility: 'list' }]));
+  assert.deepEqual((await listCodex(a.env, { homeDir: b.home })).models.map((m: any) => m.id), ['in-b']);
+  assert.deepEqual((await listCodex(a.env)).models.map((m: any) => m.id), ['in-a']);
+});
+
+test('182 a binary that was not found reads no file and returns no static list', async (t: any) => {
+  const { env } = homeWith(t, cacheOf());
+  const file = await listHarnessModels({ descriptor: descriptorOf('codex'), binaryPath: null, execImpl: noRun, env });
+  assert.equal(file.status, 'failed');
+  assert.match(file.reason, /codex is not installed/);
+  const fixed = await listHarnessModels({ descriptor: descriptorOf('claude'), binaryPath: '', execImpl: noRun, env });
+  assert.equal(fixed.status, 'failed');
+  assert.match(fixed.reason, /claude is not installed/);
+});
+
+test('182 AC-006 a missing, unreadable, truncated, wrong-shape, empty-list or oversized cache is a failed listing with a reason', async (t: any) => {
+  const failed = async (text: string | null, pattern: RegExp, prepare?: (h: any) => void) => {
+    const h = homeWith(t, text);
+    if (prepare) prepare(h);
+    const out = await listCodex(h.env);
+    assert.equal(out.status, 'failed', String(pattern));
+    assert.deepEqual(out.models, []);
+    assert.match(out.reason, pattern);
+    assert.match(out.reason, /^~\/\.codex\/models_cache\.json: /, 'the reason names the recipe path, not the machine path');
+    assert.doesNotMatch(out.reason, new RegExp(NOT_COPIED));
+  };
+  await failed(null, /it does not exist/);
+  await failed(cacheOf().slice(0, 60), /is not valid JSON/);
+  await failed('', /is not valid JSON/);
+  await failed(JSON.stringify({ models: 'none', etag: NOT_COPIED }), /'models' is not an array/);
+  await failed(JSON.stringify([{ slug: 'x', visibility: 'list' }]), /has no 'models' field/);
+  await failed(JSON.stringify({ other: [] }), /has no 'models' field/);
+  await failed(cacheOf([{ slug: 'a', visibility: 'hide' }, { slug: 'b', visibility: 'hide' }]), /no model ids that the json-array-field parser reads where visibility is "list"/);
+  await failed(cacheOf([{ slug: '--bad', visibility: 'list' }, { slug: 'two words', visibility: 'list' }]), /\(2 rejected as not model ids\)/);
+  await failed(cacheOf([{ slug: 'x', visibility: 'list', pad: 'p'.repeat(FILE_MAX_BYTES) }]), /it is over 2 MiB/);
+  await failed(null, /it is not a regular file/, ({ file }) => { fs.mkdirSync(file, { recursive: true }); });
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) await failed(cacheOf(), /it cannot be read \(permission\)/, ({ file }) => { fs.chmodSync(file, 0o000); });
+});
+
+test('182 a file whose realpath leaves the home directory is refused, and a symlink inside home is followed', { skip: process.platform === 'win32' ? 'symlinks' : false }, async (t: any) => {
+  const outside = fs.realpathSync(tempDir(t, 'doflow-list-outside-'));
+  fs.writeFileSync(path.join(outside, 'cache.json'), cacheOf([{ slug: 'outside-model', visibility: 'list' }]));
+  const h = homeWith(t, null);
+  fs.mkdirSync(path.dirname(h.file), { recursive: true });
+  fs.symlinkSync(path.join(outside, 'cache.json'), h.file);
+  const escaped = await listCodex(h.env);
+  assert.equal(escaped.status, 'failed');
+  assert.match(escaped.reason, /the path resolves outside the home directory/);
+  const inside = homeWith(t, null);
+  fs.mkdirSync(path.join(inside.home, 'real'), { recursive: true });
+  fs.writeFileSync(path.join(inside.home, 'real', 'cache.json'), cacheOf([{ slug: 'inside-model', visibility: 'list' }]));
+  fs.mkdirSync(path.dirname(inside.file), { recursive: true });
+  fs.symlinkSync(path.join(inside.home, 'real', 'cache.json'), inside.file);
+  assert.deepEqual((await listCodex(inside.env)).models.map((m: any) => m.id), ['inside-model']);
+});
+
+test('182 a file of exactly the cap is read, and one byte more is refused', async (t: any) => {
+  const base = cacheOf([{ slug: 'at-the-cap', visibility: 'list' }]);
+  const sized = (bytes: number) => base + ' '.repeat(bytes - Buffer.byteLength(base));
+  const exact = homeWith(t, sized(FILE_MAX_BYTES));
+  assert.equal(fs.statSync(exact.file).size, FILE_MAX_BYTES);
+  const ok = await listCodex(exact.env);
+  assert.equal(ok.status, 'listed');
+  assert.deepEqual(ok.models.map((m: any) => m.id), ['at-the-cap']);
+  const over = homeWith(t, sized(FILE_MAX_BYTES + 1));
+  const refused = await listCodex(over.env);
+  assert.equal(refused.status, 'failed');
+  assert.match(refused.reason, /^~\/\.codex\/models_cache\.json: it is over 2 MiB$/);
+});
+
+test('182 escape sequences in a file source display_name are cleaned', async (t: any) => {
+  const h = homeWith(t, cacheOf([{ slug: 'model-esc', display_name: `\u001b[31mRed\u001b[0m \u001b]0;title\u0007Name\r`, visibility: 'list' }]));
+  assert.deepEqual((await listCodex(h.env)).models, [{ id: 'model-esc', displayName: 'Red Name' }]);
+});
+
+test('182 a symlink to a sibling directory that shares the home prefix is refused', { skip: process.platform === 'win32' ? 'symlinks' : false }, async (t: any) => {
+  const h = homeWith(t, null);
+  const sibling = `${h.home}2`;
+  t.after(() => fs.rmSync(sibling, { recursive: true, force: true }));
+  fs.mkdirSync(sibling);
+  fs.writeFileSync(path.join(sibling, 'cache.json'), cacheOf([{ slug: 'sibling-model', visibility: 'list' }]));
+  fs.mkdirSync(path.dirname(h.file), { recursive: true });
+  fs.symlinkSync(path.join(sibling, 'cache.json'), h.file);
+  const out = await listCodex(h.env);
+  assert.equal(out.status, 'failed');
+  assert.match(out.reason, /the path resolves outside the home directory/);
+});
+
+test('182 a recipe path the registry check would refuse is refused again at run time', async (t: any) => {
+  const { home } = homeWith(t, null);
+  fs.writeFileSync(path.join(home, 'secret.json'), cacheOf());
+  for (const file of ['~/../secret.json', '~/a/../secret.json', '/etc/passwd', 'secret.json', '~/', '~//secret.json', '~/./secret.json']) {
+    const out = await listHarnessModels({ descriptor: { ...descriptorOf('codex'), modelList: { ...descriptorOf('codex').modelList, file } }, binaryPath: BIN, execImpl: noRun, env: { HOME: home } });
+    assert.equal(out.status, 'failed', file);
+    assert.match(out.reason, /the recipe path is not under the home directory/, file);
+  }
+});
+
+test('182 AC-002 a static source offers the registry list tagged static, through no process', async () => {
+  const out = await listHarnessModels({ descriptor: descriptorOf('claude'), binaryPath: BIN, execImpl: noRun, env: {} });
+  assert.equal(out.status, 'listed');
+  assert.equal(out.source, 'static');
+  assert.deepEqual(out.models, [{ id: 'fable' }, { id: 'opus' }, { id: 'sonnet' }]);
+  assert.deepEqual([out.dropped, out.capped], [0, false]);
+  const named = await listHarnessModels({ descriptor: { cli: { binary: 'x' }, modelList: { status: 'supported', static: [{ id: 'a', displayName: 'Alpha' }, { id: 'b' }] } }, binaryPath: BIN, execImpl: noRun });
+  assert.deepEqual(named.models, [{ id: 'a', displayName: 'Alpha' }, { id: 'b' }]);
+});
+
+test('182 a static list holding no usable id is a failed listing; a command listing is tagged command', async () => {
+  const none = await listHarnessModels({ descriptor: { cli: { binary: 'x' }, modelList: { status: 'supported', static: [{ id: '-bad' }] } }, binaryPath: BIN, execImpl: noRun });
+  assert.equal(none.status, 'failed');
+  assert.match(none.reason, /lists no model ids \(1 rejected as not model ids\)/);
+  const command = await listHarnessModels({ descriptor: descriptorOf('antigravity'), binaryPath: BIN, execImpl: async () => AGY });
+  assert.equal(command.source, 'command');
+});
+
+test('182 a FIFO at the file-source path is a failed listing at once, never a wait for a writer', async (t: any) => {
+  const h = homeWith(t, cacheOf());
+  if (!makeFifo(h.file)) return t.skip('mkfifo is not available');
+  const stop = unblockAfter(h.file, 1500);
+  const started = Date.now();
+  try {
+    const out = await listCodex(h.env);
+    assert.ok(Date.now() - started < 1000, 'the read waited for a writer on the FIFO');
+    assert.equal(out.status, 'failed');
+    assert.match(out.reason, /it is not a regular file$/);
+    assert.deepEqual(out.models, []);
+  } finally { await stop(); }
 });
