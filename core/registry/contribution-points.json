@@ -30,6 +30,6 @@
       "referencedBy": [], "slice": "136", "template": "package-templates/intake-category" }
   ],
   "bundled": [
-    { "id": "doflow", "dir": "core/registry/packages/doflow", "contentDigest": "63c4e6f8496aba3846c6e481063a9648b9207bc1d63efdf79ce54aace0f57696" }
+    { "id": "doflow", "dir": "core/registry/packages/doflow", "contentDigest": "eeec8f6fc37faa8c7c88594375bf7bd99e0e93213c6afda904d0409cf85c993f" }
   ]
 }
